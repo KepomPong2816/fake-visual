@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-electron/
+dist-engine/
+build-engine/
+release/
+engine/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+public/mediapipe/
+public/models/default.vrm

@@ -1,0 +1,25 @@
+{
+  "build-approval-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/guard-build.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "studio-session-banner": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/session-context.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

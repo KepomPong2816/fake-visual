@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "fake-visual-diagnostics": {
+      "command": "node",
+      "args": [
+        "d:/MyProject/fake-visual/.agents/plugins/fake-visual-studio/mcp/diagnostics-server.mjs"
+      ],
+      "env": {
+        "FAKE_VISUAL_WORKSPACE": "d:/MyProject/fake-visual"
+      }
+    }
+  }
+}

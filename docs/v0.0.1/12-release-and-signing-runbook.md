@@ -1,0 +1,50 @@
+# Release, Code Signing & Auto-Update Runbook
+
+- **Version:** `0.0.1`
+- **Date:** `2026-12-18`
+- **Phase:** `Phase 1.5 — Pre-Execution Detailed Specification`
+
+---
+
+## 1. Local Windows x64 Build (Unsigned)
+
+Prerequisites: Phase 3 automated tests pass (`npm run typecheck`, `npm test`, `engine\.venv\Scripts\pytest.exe engine\tests -v`).
+
+1. **Prepare Offline Assets & Icons (`Milestone 2A`):**
+   - `npm run assets:prepare` (generates MediaPipe offline assets, procedural Bot-Mascot `public/models/default.vrm`, `public/icon.svg`, and multi-size `build/icon.ico`).
+   - Verify `resources/bin/ffmpeg.exe` is staged for bundling.
+2. **Bundle Python Sidecar (`PyInstaller --onedir`):**
+   - `npm run build:engine`
+   - Smoke-verify standalone binary:
+     `dist-engine\fake-visual-engine\fake-visual-engine.exe --self-test`
+   - Confirm JSON output returns `"ok": true` and lists `DmlExecutionProvider` / `CPUExecutionProvider` with zero missing DLL errors.
+3. **Package NSIS `.exe` Installer:**
+   - `npm run dist:win`
+   - Produces Assisted Per-User NSIS installer under `release/` (`signAndEditExecutable: false`, no UAC elevation required).
+   - Generate local SHA-256 verification hash (`Get-FileHash release\*.exe -Algorithm SHA256`).
+
+---
+
+## 2. GitHub Actions Windows Release Matrix (`x64` + `ARM64`)
+
+Defined in `.github/workflows/release-win.yml`:
+
+| Matrix Job | Runner | Sidecar Deps | Build Command | Output Installer |
+| --- | --- | --- | --- | --- |
+| **`win-x64`** | `windows-latest` | `engine/requirements.txt` (`onnxruntime-directml`) | `npm run dist:win` | `Fake-Visual-Studio-<ver>-win-x64.exe` |
+| **`win-arm64`** | `windows-11-arm` | `engine/requirements-arm64.txt` (CPU/DSP fallback) | `npm run dist:win:arm64` | `Fake-Visual-Studio-<ver>-win-arm64.exe` |
+
+### 2.1 Optional Code Signing & Checksums (`ADR-31`)
+- When GitHub repository secrets `CSC_LINK` (base64 `.pfx`) and `CSC_KEY_PASSWORD` are unset, CI builds cleanly unsigned for personal/open-source testing (users click *More info → Run anyway* on Windows SmartScreen, verified against `SHA256SUMS.txt`).
+- When `CSC_LINK` and `CSC_KEY_PASSWORD` are provided, `electron-builder` signs both the Electron executable and NSIS installer automatically without code changes.
+- Both matrix jobs emit `SHA256SUMS.txt` into the GitHub Release alongside `latest.yml` metadata for `electron-updater`.
+
+---
+
+## 3. Opt-In Auto-Updater Policy (`ADR-32`)
+
+- **Zero Background Telemetry:** No analytics, no crash pings, no hardware telemetry leaves the user's machine.
+- **GitHub Releases Check (`electron-updater`):**
+  - Fails silently if the user is offline or on an air-gapped studio PC.
+  - Never auto-downloads or auto-restarts during active broadcast/recording; prompts user via banner/dialog (*Update Available → Download → Restart to Install*).
+  - Unsigned local builds show update notification + fallback release page link if signature verification is unavailable; signed CI releases support seamless in-app `quitAndInstall()`.
