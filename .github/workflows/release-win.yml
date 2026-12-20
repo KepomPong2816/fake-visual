@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  GIT_DEFAULT_HASH: sha256
+
 jobs:
   build-win:
     name: Build Windows (${{ matrix.arch }})
@@ -27,16 +30,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
 
       - name: Setup Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           architecture: ${{ matrix.arch }}
@@ -113,7 +116,7 @@ jobs:
           $lines | Out-File -FilePath "release\SHA256SUMS-${{ matrix.arch }}.txt" -Encoding ascii
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fake-visual-win-${{ matrix.arch }}
           path: |
@@ -129,7 +132,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
 
@@ -146,7 +149,7 @@ jobs:
           cat release-files/SHA256SUMS.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Fake Visual Studio ${{ github.ref_name }}
           files: release-files/*
