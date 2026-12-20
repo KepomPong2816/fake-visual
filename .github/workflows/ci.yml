@@ -70,6 +70,14 @@ jobs:
           cache: "pip"
           cache-dependency-path: "engine/requirements*.txt"
 
+      - name: Setup Node.js 22 (for FFmpeg fetch script)
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Fetch pinned FFmpeg binary (x64)
+        run: node scripts/fetch-ffmpeg.mjs --arch x64
+
       - name: Create Python 3.11 venv and install dependencies
         shell: pwsh
         run: |
