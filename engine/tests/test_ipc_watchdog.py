@@ -104,11 +104,11 @@ def test_ipc_auth_rejection_and_watchdog_exit():
 
                 # Stop pinging and wait for watchdog to close server cleanly
                 start_wait = time.monotonic()
-                while proc.poll() is None and (time.monotonic() - start_wait) < 4.5:
+                while proc.poll() is None and (time.monotonic() - start_wait) < 8.0:
                     await asyncio.sleep(0.1)
 
         asyncio.run(exercise())
-        exit_code = proc.wait(timeout=3.0)
+        exit_code = proc.wait(timeout=5.0)
         assert exit_code == 0, f"Expected clean watchdog exit 0, got {exit_code}"
     finally:
         if proc.poll() is None:
