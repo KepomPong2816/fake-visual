@@ -1,0 +1,50 @@
+appId: com.fakevisual.studio
+productName: Fake Visual Studio
+copyright: Copyright © 2026 Fake Visual Studio Contributors (GPL-3.0)
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/*.map"
+
+extraResources:
+  - from: dist-engine/fake-visual-engine
+    to: engine
+  - from: resources/bin/ffmpeg.exe
+    to: bin/ffmpeg.exe
+  - from: build/icon.ico
+    to: build/icon.ico
+  - from: LICENSE
+    to: LICENSE
+  - from: THIRD-PARTY-NOTICES.txt
+    to: THIRD-PARTY-NOTICES.txt
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: Fake-Visual-Studio-${version}-win-${arch}.${ext}
+  signAndEditExecutable: false
+
+nsis:
+  oneClick: false
+  perMachine: true
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  license: LICENSE
+  include: build/installer.nsh
+
+publish:
+  - provider: github
+    owner: KepomPong2816
+    repo: fake-visual

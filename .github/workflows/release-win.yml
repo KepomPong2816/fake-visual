@@ -1,0 +1,130 @@
+name: Release Windows (x64 + ARM64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-win:
+    name: Build Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            req_file: engine/requirements.txt
+            dist_cmd: npm run dist:win
+          - arch: arm64
+            runner: windows-11-arm
+            req_file: engine/requirements-arm64.txt
+            dist_cmd: npm run dist:win:arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.arch }}
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Create Python 3.11 venv and install dependencies
+        shell: pwsh
+        run: |
+          python -m venv engine\.venv
+          engine\.venv\Scripts\python.exe -m pip install --upgrade pip
+          engine\.venv\Scripts\pip.exe install -r ${{ matrix.req_file }} -r engine\requirements-dev.txt
+
+      - name: Prepare offline MediaPipe, default VRM & icons
+        run: npm run assets:prepare
+
+      - name: Fetch pinned FFmpeg binary (${{ matrix.arch }})
+        run: node scripts/fetch-ffmpeg.mjs --arch ${{ matrix.arch }}
+
+      - name: Typecheck (Renderer + Electron)
+        run: npm run typecheck
+
+      - name: Run Vitest suites
+        run: npm test
+
+      - name: Run Python pytest suites
+        run: engine\.venv\Scripts\pytest.exe engine\tests -v
+
+      - name: Build renderer, Electron & Python sidecar
+        run: |
+          npm run build
+          npm run build:engine
+
+      - name: Smoke-test bundled sidecar executable
+        run: dist-engine\fake-visual-engine\fake-visual-engine.exe --self-test
+
+      - name: Package Windows NSIS installer (${{ matrix.arch }})
+        shell: pwsh
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if ($env:CSC_LINK) {
+            npx electron-builder --win --${{ matrix.arch }} -c.win.signAndEditExecutable=true
+          } else {
+            ${{ matrix.dist_cmd }}
+          }
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem release\*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          $lines | Out-File -FilePath "release\SHA256SUMS-${{ matrix.arch }}.txt" -Encoding ascii
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fake-visual-win-${{ matrix.arch }}
+          path: |
+            release/*.exe
+            release/latest*.yml
+            release/*.blockmap
+            release/SHA256SUMS-*.txt
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-win
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Merge SHA256SUMS.txt
+        run: |
+          mkdir -p release-files
+          find artifacts -type f \( -name '*.exe' -o -name 'latest*.yml' -o -name '*.blockmap' \) -exec cp {} release-files/ \;
+          cat artifacts/*/SHA256SUMS-*.txt > release-files/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true
