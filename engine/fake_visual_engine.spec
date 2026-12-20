@@ -31,11 +31,20 @@ hiddenimports = [
     "websockets.legacy.server",
 ]
 
-for pkg in ("onnxruntime", "pyvirtualcam", "_sounddevice_data"):
+for pkg in ("onnxruntime", "_sounddevice_data"):
     pkg_datas, pkg_binaries, pkg_hidden = collect_all(pkg)
     datas += pkg_datas
     binaries += pkg_binaries
     hiddenimports += pkg_hidden
+
+# pyvirtualcam has no prebuilt win_arm64 wheel; bundle it when installed (x64)
+try:
+    pkg_datas, pkg_binaries, pkg_hidden = collect_all("pyvirtualcam")
+    datas += pkg_datas
+    binaries += pkg_binaries
+    hiddenimports += pkg_hidden
+except Exception:
+    pass
 
 a = Analysis(
     [str(ROOT / "engine" / "main.py")],
