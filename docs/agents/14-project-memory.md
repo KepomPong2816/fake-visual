@@ -3,7 +3,7 @@
 ## Current Verified Workspace Snapshot (`2026-12-21`)
 - **Lifecycle Stage:** **Phase 5 — Monitoring & Context Updating Complete (`v1.0.0` Built & Verified)**.
 - **Host Environment Observed:** Windows 11 (`10.0.26320.0`), Intel Iris Xe Graphics + NVIDIA GeForce MX450 (no NVENC chip), Node.js `v26.14.0`, npm `11.21.3`, `uv 0.14.0` (isolated `CPython 3.11.18` in `engine/.venv`, host default Python `3.15.3` untouched), Electron `35.7.5`, PyInstaller `6.22.3`, FFmpeg `n8.1.4-43-gfc652537fd` (`win64` BtbN GPL pinned, `SHA256=f7127b252fbcc3459b98633a28f674afd6ba5501ce30e16e3cedb47890dabc30`).
-- **Git Repository:** Local Git on `main` (`origin: https://github.com/KepomPong2816/fake-visual.git`); changes remain uncommitted pending manual user commit/push.
+- **Git Repository:** Remote `origin` (`https://github.com/KepomPong2816/fake-visual.git`) synced across feature branches (`feat/visual-avatar-ui`, `feat/python-audio-sidecar`, `feat/electron-desktop-shell`, `feat/windows-installer-ci`, `docs/v1-release-updates`, `feat/branding-assets`) merged into `main`.
 - **Verified Automated Checks:**
   - `npm run typecheck` (`src/` + `electron/`): **exit `0`**.
   - `npm test` (Vitest): **7/7 files, 29/29 tests passed** (incl. 10-language i18n parity & `deviceCapabilities`).
@@ -11,11 +11,12 @@
   - MCP `validate_vrm_file` (`public/models/default.vrm`): valid VRM `1.0`, `351,548` B, `19` bones, `16` expressions.
   - Live E2E (`engine/main.py`): cleaned `24` in / `25` out audio names (`0` raw BT/ghost), valid `.wav` (`RIFF...WAVE`), valid `.mkv` (`EBML 1a45dfa3` w/ silence keepalive & `h264_qsv`), clean watchdog exit `0`, `0` orphan `ffmpeg.exe`.
   - Packaged `--self-test` (`release\win-unpacked\resources\engine\fake-visual-engine.exe`): `"ok": true`, `providers: ["DmlExecutionProvider", "CPUExecutionProvider"]`, `ffmpeg.encoders: ["h264_qsv", "libx264"]`.
-- **Final Local Artifact (`x64` Unsigned NSIS — Per-Machine Admin Upfront):**
-  - `release\Fake-Visual-Studio-1.0.0-win-x64.exe` (`227.85 MB`, `238,919,296` B)
-  - `SHA256`: `E41B20C28518C9854AD89963711800FA4CAD7B1C86123F90DA614BA2FF875964`
-  - Manifest: `level="requireAdministrator"` (1× UAC upfront via `nsis.perMachine: true`, `nsis.allowElevation: true`).
-  - Custom NSIS hook: `build/installer.nsh` + `build/install-drivers.ps1` (optional unchecked OBS Studio & VB-Audio Virtual Cable download-on-demand installers executed synchronously inside `customInstall`, never bundled; dedicated **Installation Cancelled** wizard page on abort).
+- **Final Local Artifact (`x64` Unsigned NSIS — Per-Machine Admin Upfront + Branding + Full Uninstall):**
+  - `release\Fake-Visual-Studio-1.0.0-win-x64.exe` (`228.52 MB`, `239,619,740` B)
+  - `SHA256`: `217E92FA6FF4FA3DB4F242B9095D2A0800B6726AB438D0AB93A77832F5FD00F2`
+  - Manifest: `level="requireAdministrator"` (1× UAC upfront via `nsis.perMachine: true`, `nsis.allowElevation: true`); `Fake Visual Studio.exe` embedded icon & metadata via `win.signExecutable: false` (`ProductName: Fake Visual Studio`, `FileVersion: 1.0.0`).
+  - Branding assets: `docs/logo.png` → `public/icon.png` + 6-size `build/icon.ico`; `docs/vertical_banenr.jpeg` → `build/installerSidebar.bmp` & `build/uninstallerSidebar.bmp` (`164×314` 24-bit BMP); `docs/horizontal_banner.jpeg` → `build/installerHeader.bmp` (`150×57` 24-bit BMP).
+  - Custom NSIS hook: `build/installer.nsh` + `build/install-drivers.ps1` (**Welcome** page, optional unchecked OBS Studio & VB-Audio Virtual Cable download-on-demand installers executed synchronously inside `customInstall`, dedicated **Installation Cancelled** page on abort, and full `customUnInstall` cleanup of AppData/LocalAppData/updater/temp/ProgramData/HKCU guarded by `!isUpdated`).
 - **Locked Decisions:** All **`ADR-01`–`ADR-37`** (`GPL-3.0` incl.) in [02 — Design Decisions Log](../v0.0.1/02-design-decisions-log.md) and specs [05](../v0.0.1/05-ipc-and-api-specification.md)–[19](../v0.0.1/19-state-machines-and-edge-cases.md).
 
 ## Phase 5 Memory Update Checklist (Completed)

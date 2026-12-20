@@ -39,7 +39,7 @@ export function AboutLicensesModal() {
       <div className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl">
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-2.5">
-            <img src="./icon.svg" alt="" className="h-8 w-8 rounded-lg" />
+            <img src="./icon.png" alt="" className="h-8 w-8 rounded-lg object-contain" />
             <div>
               <h2 className="text-base font-semibold text-slate-100">{t('about.title')}</h2>
               <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300">

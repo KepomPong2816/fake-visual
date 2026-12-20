@@ -1,7 +1,8 @@
+!include "LogicLib.nsh"
+
 !ifndef BUILD_UNINSTALLER
 
 !include "nsDialogs.nsh"
-!include "LogicLib.nsh"
 !include "WinMessages.nsh"
 
 Var InstallOBS
@@ -10,6 +11,7 @@ Var DriversDialog
 Var ChkOBS
 Var ChkVBCable
 Var WasCancelled
+Var IsOnWelcomePage
 Var IsOnFinishPage
 Var IsOnCancelledPage
 Var CancelledDialog
@@ -22,6 +24,7 @@ Var CancelledTitleFont
   StrCpy $InstallVBCable "0"
   StrCpy $DriversDialog "0"
   StrCpy $WasCancelled "0"
+  StrCpy $IsOnWelcomePage "0"
   StrCpy $IsOnFinishPage "0"
   StrCpy $IsOnCancelledPage "0"
 !macroend
@@ -40,7 +43,9 @@ Var CancelledTitleFont
       StrCpy $WasCancelled "1"
       FindWindow $1 "#32770" "" $HWNDPARENT
 
-      ${If} $DriversDialog != "0"
+      ${If} $IsOnWelcomePage == "1"
+        StrCpy $0 6
+      ${ElseIf} $DriversDialog != "0"
       ${AndIf} $1 == $DriversDialog
         StrCpy $0 3
       ${Else}
@@ -52,7 +57,12 @@ Var CancelledTitleFont
           ${If} $2 != 0
             StrCpy $0 4
           ${Else}
-            StrCpy $0 5
+            GetDlgItem $2 $1 1000
+            ${If} $2 != 0
+              StrCpy $0 5
+            ${Else}
+              StrCpy $0 6
+            ${EndIf}
           ${EndIf}
         ${EndIf}
       ${EndIf}
@@ -60,6 +70,27 @@ Var CancelledTitleFont
       SendMessage $HWNDPARENT 0x0408 $0 0
       Abort
   FunctionEnd
+!macroend
+
+!macro customWelcomePage
+  Function WelcomePagePre
+    ${If} ${isUpdated}
+      Abort
+    ${EndIf}
+  FunctionEnd
+
+  Function WelcomePageShow
+    StrCpy $IsOnWelcomePage "1"
+  FunctionEnd
+
+  Function WelcomePageLeave
+    StrCpy $IsOnWelcomePage "0"
+  FunctionEnd
+
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE WelcomePagePre
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomePageShow
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE WelcomePageLeave
+  !insertmacro MUI_PAGE_WELCOME
 !macroend
 
 !macro customPageAfterChangeDir
@@ -202,6 +233,35 @@ Var CancelledTitleFont
 
   Function CancelledPageLeave
   FunctionEnd
+!macroend
+
+!else
+
+!macro customUnInstall
+  ${IfNot} ${isUpdated}
+    nsExec::Exec 'taskkill /IM fake-visual-engine.exe /T /F'
+    Pop $0
+
+    SetShellVarContext current
+    RMDir /r "$APPDATA\Fake Visual Studio"
+    RMDir /r "$APPDATA\fake-visual-studio"
+    RMDir /r "$LOCALAPPDATA\Fake Visual Studio"
+    RMDir /r "$LOCALAPPDATA\fake-visual-studio"
+    RMDir /r "$LOCALAPPDATA\fake-visual-studio-updater"
+    RMDir /r "$LOCALAPPDATA\Programs\Fake Visual Studio"
+    RMDir /r "$LOCALAPPDATA\Programs\fake-visual-studio"
+    RMDir /r "$TEMP\fv-obs-setup"
+    RMDir /r "$TEMP\fv-vbcable-setup"
+
+    DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"
+    DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"
+
+    ${If} $installMode == "all"
+      SetShellVarContext all
+      RMDir /r "$APPDATA\Fake Visual Studio"
+      RMDir /r "$APPDATA\fake-visual-studio"
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !endif

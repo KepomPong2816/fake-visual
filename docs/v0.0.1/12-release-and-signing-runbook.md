@@ -11,7 +11,7 @@
 Prerequisites: Phase 3 automated tests pass (`npm run typecheck`, `npm test`, `engine\.venv\Scripts\pytest.exe engine\tests -v`).
 
 1. **Prepare Offline Assets & Icons (`Milestone 2A`):**
-   - `npm run assets:prepare` (generates MediaPipe offline assets, procedural Bot-Mascot `public/models/default.vrm`, `public/icon.svg`, and multi-size `build/icon.ico`).
+   - `npm run assets:prepare` (generates MediaPipe offline assets, procedural Bot-Mascot `public/models/default.vrm`, plus branding icons & NSIS banners from `docs/logo.png`, `docs/vertical_banenr.jpeg`, and `docs/horizontal_banner.jpeg`: `public/icon.png`, 6-size `build/icon.ico`, `build/installerSidebar.bmp`, `build/uninstallerSidebar.bmp`, and `build/installerHeader.bmp`).
    - Verify `resources/bin/ffmpeg.exe` is staged for bundling.
 2. **Bundle Python Sidecar (`PyInstaller --onedir`):**
    - `npm run build:engine`
@@ -20,9 +20,10 @@ Prerequisites: Phase 3 automated tests pass (`npm run typecheck`, `npm test`, `e
    - Confirm JSON output returns `"ok": true` and lists `DmlExecutionProvider` / `CPUExecutionProvider` with zero missing DLL errors.
 3. **Package NSIS `.exe` Installer:**
    - `npm run dist:win` (or `npx electron-builder --win --x64`)
-   - Produces Assisted Per-Machine NSIS installer under `release/` (`perMachine: true`, `allowElevation: true`, `include: build/installer.nsh`; `signAndEditExecutable: false` for local unsigned builds).
+   - Produces Assisted Per-Machine NSIS installer under `release/` (`perMachine: true`, `allowElevation: true`, `deleteAppDataOnUninstall: true`, `include: build/installer.nsh`; `signExecutable: false` for local unsigned builds so `Fake Visual Studio.exe` keeps embedded icon & version metadata).
    - Requests **Administrator (`requireAdministrator`)** once upfront so installing to `C:\Program Files\Fake Visual Studio` and any opted-in sub-installer requires no secondary UAC prompt.
-   - Custom NSIS page (`build/installer.nsh` + `build/install-drivers.ps1`) offers two unchecked optional checkboxes — **OBS Studio** (Virtual Camera) and **VB-Audio Virtual Cable** (Virtual Mic) — downloading directly from official upstream servers at install time (never bundled, preserving `GPL-3.0` and VB-Audio licensing) and waiting synchronously before advancing to Finish. Includes a dedicated **Installation Cancelled** wizard page when aborted before completion.
+   - Custom NSIS wizard (`build/installer.nsh` + `build/install-drivers.ps1`) includes a **Welcome** page (`installerSidebar.bmp`), header artwork (`installerHeader.bmp`), two unchecked optional checkboxes — **OBS Studio** (Virtual Camera) and **VB-Audio Virtual Cable** (Virtual Mic) — downloading directly from official upstream servers at install time (never bundled, preserving `GPL-3.0` and VB-Audio licensing) and waiting synchronously before advancing to Finish, plus a dedicated **Installation Cancelled** wizard page when aborted before completion.
+   - **Full Uninstall Cleanup (`customUnInstall`):** On real uninstalls (skipped during in-place upgrades via `${isUpdated}`), terminates lingering `fake-visual-engine.exe` and removes `%APPDATA%`, `%LOCALAPPDATA%`, updater cache, legacy `Programs`, installer `%TEMP%` folders, `%PROGRAMDATA%`, and residual `HKCU` registry keys.
    - Generate local SHA-256 verification hash (`Get-FileHash release\*.exe -Algorithm SHA256`).
 
 ---
