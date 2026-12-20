@@ -28,19 +28,25 @@ Prerequisites: Phase 3 automated tests pass (`npm run typecheck`, `npm test`, `e
 
 ---
 
-## 2. GitHub Actions Windows Release Matrix (`x64` + `ARM64`)
+## 2. GitHub Actions PR Quality Gate & Windows Release Matrix (`x64` + `ARM64`)
 
-Defined in `.github/workflows/release-win.yml`:
+### 2.0 PR Quality Gate (`.github/workflows/ci.yml`)
+- Runs automatically on every `pull_request` targeting `main` and pushes to `main` / `feat/**` / `fix/**` / `docs/**`.
+- Parallel jobs: **`frontend-electron`** (`assets:prepare`, `typecheck`, `vitest`, `build`, non-blocking `npm audit`), **`python-sidecar`** (`compileall`, `pytest`), and **`installer-and-invariants`** (PowerShell parser check for `build/install-drivers.ps1`, required packaging/branding assets, 10 locale JSON checks, and core security invariants).
+- Consolidated status check **`CI Gate`** is designed to be configured as the single Required Status Check for Branch Protection on `main`.
+- Paired with `.github/PULL_REQUEST_TEMPLATE.md` for consistent PR review checklists.
 
-| Matrix Job | Runner | Sidecar Deps | Build Command | Output Installer |
+### 2.1 Windows Release Matrix (`.github/workflows/release-win.yml`)
+
+| Matrix Job | Runner | Sidecar Deps | Build & Package | Output Installer |
 | --- | --- | --- | --- | --- |
-| **`win-x64`** | `windows-latest` | `engine/requirements.txt` (`onnxruntime-directml`) | `npm run dist:win` | `Fake-Visual-Studio-<ver>-win-x64.exe` |
-| **`win-arm64`** | `windows-11-arm` | `engine/requirements-arm64.txt` (CPU/DSP fallback) | `npm run dist:win:arm64` | `Fake-Visual-Studio-<ver>-win-arm64.exe` |
+| **`win-x64`** | `windows-latest` | `engine/requirements.txt` (`onnxruntime-directml`) | `npm run build` + `build:engine` + `electron-builder --win --x64` | `Fake-Visual-Studio-<ver>-win-x64.exe` |
+| **`win-arm64`** | `windows-11-arm` (`continue-on-error`) | `engine/requirements-arm64.txt` (CPU/DSP fallback) | `npm run build` + `build:engine` + `electron-builder --win --arm64` | `Fake-Visual-Studio-<ver>-win-arm64.exe` |
 
-### 2.1 Optional Code Signing & Checksums (`ADR-31`)
-- When GitHub repository secrets `CSC_LINK` (base64 `.pfx`) and `CSC_KEY_PASSWORD` are unset, CI builds cleanly unsigned for personal/open-source testing (users click *More info → Run anyway* on Windows SmartScreen, verified against `SHA256SUMS.txt`).
-- When `CSC_LINK` and `CSC_KEY_PASSWORD` are provided, `electron-builder` signs both the Electron executable and NSIS installer automatically without code changes.
-- Both matrix jobs emit `SHA256SUMS.txt` into the GitHub Release alongside `latest.yml` metadata for `electron-updater`.
+### 2.2 Optional Code Signing & Checksums (`ADR-31`)
+- When GitHub repository secrets `CSC_LINK` (base64 `.pfx`) and `CSC_KEY_PASSWORD` are unset, CI builds cleanly unsigned (`signExecutable: false` preserves icon/metadata) for personal/open-source testing (users click *More info → Run anyway* on Windows SmartScreen, verified against `SHA256SUMS.txt`).
+- When `CSC_LINK` and `CSC_KEY_PASSWORD` are provided, CI passes `-c.win.signExecutable=true` so `electron-builder` signs both the Electron executable and NSIS installer automatically.
+- Both matrix jobs verify `level="requireAdministrator"` in the installer manifest and emit `SHA256SUMS.txt` into the GitHub Release alongside `latest.yml` metadata for `electron-updater`.
 
 ---
 
