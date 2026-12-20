@@ -34,7 +34,7 @@ export function SceneStrip() {
     <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#1E2636] bg-[#121722] px-3">
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex items-center gap-2 pr-2 border-r border-[#1E2636] shrink-0">
-          <img src="./icon.svg" alt="" className="h-6 w-6 rounded-md" />
+          <img src="./icon.png" alt="" className="h-6 w-6 rounded-md object-contain" />
           <span className="hidden text-xs font-semibold tracking-wide text-slate-100 sm:inline">
             {t('common.appTitle')}
           </span>
