@@ -19,8 +19,10 @@ Prerequisites: Phase 3 automated tests pass (`npm run typecheck`, `npm test`, `e
      `dist-engine\fake-visual-engine\fake-visual-engine.exe --self-test`
    - Confirm JSON output returns `"ok": true` and lists `DmlExecutionProvider` / `CPUExecutionProvider` with zero missing DLL errors.
 3. **Package NSIS `.exe` Installer:**
-   - `npm run dist:win`
-   - Produces Assisted Per-User NSIS installer under `release/` (`signAndEditExecutable: false`, no UAC elevation required).
+   - `npm run dist:win` (or `npx electron-builder --win --x64`)
+   - Produces Assisted Per-Machine NSIS installer under `release/` (`perMachine: true`, `allowElevation: true`, `include: build/installer.nsh`; `signAndEditExecutable: false` for local unsigned builds).
+   - Requests **Administrator (`requireAdministrator`)** once upfront so installing to `C:\Program Files\Fake Visual Studio` and any opted-in sub-installer requires no secondary UAC prompt.
+   - Custom NSIS page (`build/installer.nsh` + `build/install-drivers.ps1`) offers two unchecked optional checkboxes — **OBS Studio** (Virtual Camera) and **VB-Audio Virtual Cable** (Virtual Mic) — downloading directly from official upstream servers at install time (never bundled, preserving `GPL-3.0` and VB-Audio licensing) and waiting synchronously before advancing to Finish. Includes a dedicated **Installation Cancelled** wizard page when aborted before completion.
    - Generate local SHA-256 verification hash (`Get-FileHash release\*.exe -Algorithm SHA256`).
 
 ---
