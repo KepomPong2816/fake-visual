@@ -1,0 +1,189 @@
+name: CI Quality Gate
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-electron:
+    name: Frontend & Electron (Typecheck, Test, Build)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Prepare offline MediaPipe, default VRM & branding assets
+        run: npm run assets:prepare
+
+      - name: Typecheck (Renderer + Electron)
+        run: npm run typecheck
+
+      - name: Run Vitest suites (incl. 10-language i18n parity)
+        run: npm test
+
+      - name: Build renderer & Electron main
+        run: npm run build
+
+      - name: Dependency vulnerability check (non-blocking warning)
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+  python-sidecar:
+    name: Python 3.11 Sidecar (Compile & pytest)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+          cache: "pip"
+          cache-dependency-path: "engine/requirements*.txt"
+
+      - name: Create Python 3.11 venv and install dependencies
+        shell: pwsh
+        run: |
+          python -m venv engine\.venv
+          engine\.venv\Scripts\python.exe -m pip install --upgrade pip
+          engine\.venv\Scripts\pip.exe install -r engine\requirements.txt -r engine\requirements-dev.txt
+
+      - name: Check Python bytecode compilation
+        shell: pwsh
+        run: engine\.venv\Scripts\python.exe -m compileall -q -x "\.venv" engine
+
+      - name: Run Python pytest suites
+        shell: pwsh
+        run: engine\.venv\Scripts\pytest.exe engine\tests -v
+
+  installer-and-invariants:
+    name: Installer Assets, Locales & Security Invariants
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate PowerShell helper, packaging assets, JSON locales & invariants
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # 1. PowerShell syntax check for optional driver helper
+          $psErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'build\install-drivers.ps1'),
+            [ref]$null,
+            [ref]$psErrors
+          )
+          if ($psErrors -and $psErrors.Count -gt 0) {
+            $psErrors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          Write-Host '[OK] build/install-drivers.ps1 syntax valid'
+
+          # 2. Required packaging & branding assets
+          $requiredFiles = @(
+            'electron-builder.yml',
+            'build\installer.nsh',
+            'build\install-drivers.ps1',
+            'build\icon.ico',
+            'build\installerSidebar.bmp',
+            'build\uninstallerSidebar.bmp',
+            'build\installerHeader.bmp',
+            'public\icon.png',
+            'LICENSE',
+            'THIRD-PARTY-NOTICES.txt'
+          )
+          foreach ($f in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $f) -or (Get-Item -LiteralPath $f).Length -le 0) {
+              throw "Missing or empty required file: $f"
+            }
+          }
+          Write-Host "[OK] All $($requiredFiles.Count) required packaging files present"
+
+          # 3. Validate package.json and all 10 offline locale JSON files
+          Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json | Out-Null
+          $locales = Get-ChildItem -LiteralPath 'src\i18n\locales' -Filter '*.json' -File
+          if ($locales.Count -ne 10) {
+            throw "Expected 10 locale JSON files, found $($locales.Count)"
+          }
+          foreach ($loc in $locales) {
+            Get-Content -LiteralPath $loc.FullName -Raw | ConvertFrom-Json | Out-Null
+          }
+          Write-Host "[OK] package.json and $($locales.Count) locale JSON files valid"
+
+          # 4. Core security & architecture invariants
+          $ipc = Get-Content -LiteralPath 'engine\ipc_server.py' -Raw
+          if ($ipc -notmatch '127\.0\.0\.1') {
+            throw 'Invariant violation: engine/ipc_server.py must bind to 127.0.0.1'
+          }
+          if ($ipc -match '[''"]0\.0\.0\.0[''"]') {
+            throw 'Invariant violation: engine/ipc_server.py must never bind to 0.0.0.0'
+          }
+
+          $mainTs = Get-Content -LiteralPath 'electron\main.ts' -Raw
+          if ($mainTs -notmatch 'sandbox:\s*true') {
+            throw 'Invariant violation: electron/main.ts must enforce sandbox: true'
+          }
+
+          $settingsTs = Get-Content -LiteralPath 'electron\settingsStore.ts' -Raw
+          if ($settingsTs -notmatch 'monitorEnabled:\s*false') {
+            throw 'Invariant violation: electron/settingsStore.ts must force monitorEnabled: false'
+          }
+
+          $builderYml = Get-Content -LiteralPath 'electron-builder.yml' -Raw
+          if ($builderYml -notmatch 'perMachine:\s*true') {
+            throw 'Invariant violation: electron-builder.yml must set perMachine: true'
+          }
+          if ($builderYml -notmatch 'deleteAppDataOnUninstall:\s*true') {
+            throw 'Invariant violation: electron-builder.yml must set deleteAppDataOnUninstall: true'
+          }
+          Write-Host '[OK] Security and packaging invariants verified'
+
+  ci-gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    needs:
+      - frontend-electron
+      - python-sidecar
+      - installer-and-invariants
+    if: always()
+    steps:
+      - name: Check all required CI jobs
+        run: |
+          echo "frontend-electron=${{ needs.frontend-electron.result }}"
+          echo "python-sidecar=${{ needs.python-sidecar.result }}"
+          echo "installer-and-invariants=${{ needs.installer-and-invariants.result }}"
+          if [ "${{ needs.frontend-electron.result }}" != "success" ] || \
+             [ "${{ needs.python-sidecar.result }}" != "success" ] || \
+             [ "${{ needs.installer-and-invariants.result }}" != "success" ]; then
+            echo "One or more CI jobs failed."
+            exit 1
+          fi
+          echo "All CI Gate checks passed."

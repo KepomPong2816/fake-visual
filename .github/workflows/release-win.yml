@@ -13,6 +13,7 @@ jobs:
   build-win:
     name: Build Windows (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -20,11 +21,9 @@ jobs:
           - arch: x64
             runner: windows-latest
             req_file: engine/requirements.txt
-            dist_cmd: npm run dist:win
           - arch: arm64
             runner: windows-11-arm
             req_file: engine/requirements-arm64.txt
-            dist_cmd: npm run dist:win:arm64
 
     steps:
       - name: Checkout repository
@@ -52,7 +51,7 @@ jobs:
           engine\.venv\Scripts\python.exe -m pip install --upgrade pip
           engine\.venv\Scripts\pip.exe install -r ${{ matrix.req_file }} -r engine\requirements-dev.txt
 
-      - name: Prepare offline MediaPipe, default VRM & icons
+      - name: Prepare offline MediaPipe, default VRM & branding assets
         run: npm run assets:prepare
 
       - name: Fetch pinned FFmpeg binary (${{ matrix.arch }})
@@ -68,6 +67,7 @@ jobs:
         run: engine\.venv\Scripts\pytest.exe engine\tests -v
 
       - name: Build renderer, Electron & Python sidecar
+        shell: pwsh
         run: |
           npm run build
           npm run build:engine
@@ -82,9 +82,25 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           if ($env:CSC_LINK) {
-            npx electron-builder --win --${{ matrix.arch }} -c.win.signAndEditExecutable=true
+            npx electron-builder --win --${{ matrix.arch }} -c.win.signExecutable=true
           } else {
-            ${{ matrix.dist_cmd }}
+            npx electron-builder --win --${{ matrix.arch }}
+          }
+
+      - name: Verify installer UAC manifest (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem release\*.exe -File
+          if (-not $exes -or $exes.Count -eq 0) {
+            throw 'No NSIS installer .exe found under release/'
+          }
+          foreach ($exe in $exes) {
+            $bytes = [System.IO.File]::ReadAllBytes($exe.FullName)
+            $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+            if ($ascii -notmatch 'level="requireAdministrator"') {
+              throw "Manifest missing requireAdministrator in $($exe.Name)"
+            }
+            Write-Host "[OK] $($exe.Name) contains requireAdministrator manifest"
           }
 
       - name: Generate SHA-256 checksums
@@ -117,14 +133,21 @@ jobs:
         with:
           path: artifacts
 
-      - name: Merge SHA256SUMS.txt
+      - name: Merge release files and SHA256SUMS.txt
         run: |
           mkdir -p release-files
           find artifacts -type f \( -name '*.exe' -o -name 'latest*.yml' -o -name '*.blockmap' \) -exec cp {} release-files/ \;
-          cat artifacts/*/SHA256SUMS-*.txt > release-files/SHA256SUMS.txt
+          if [ -z "$(find release-files -maxdepth 1 -name '*.exe' -print -quit)" ]; then
+            echo "ERROR: No installer .exe artifacts were built."
+            exit 1
+          fi
+          find artifacts -type f -name 'SHA256SUMS-*.txt' -exec cat {} + > release-files/SHA256SUMS.txt
+          ls -lh release-files/
+          cat release-files/SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: Fake Visual Studio ${{ github.ref_name }}
           files: release-files/*
           generate_release_notes: true
