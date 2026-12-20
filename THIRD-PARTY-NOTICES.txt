@@ -1,0 +1,94 @@
+THIRD-PARTY NOTICES — Fake Visual Studio
+========================================
+
+Fake Visual Studio is licensed under the GNU General Public License v3.0 (GPL-3.0).
+See the LICENSE file distributed alongside this application for the full license text.
+
+This product includes or redistributes the following open-source third-party components:
+
+------------------------------------------------------------------------------
+FRONTEND & DESKTOP HOST
+------------------------------------------------------------------------------
+
+1. Electron (MIT License)
+   Copyright (c) Electron contributors / OpenJS Foundation
+   https://github.com/electron/electron
+
+2. electron-updater (MIT License)
+   Copyright (c) 2015 Loopline Systems
+   https://github.com/electron-userland/electron-builder
+
+3. React & ReactDOM (MIT License)
+   Copyright (c) Meta Platforms, Inc. and affiliates.
+   https://github.com/facebook/react
+
+4. Three.js (MIT License)
+   Copyright (c) 2010-2026 three.js authors
+   https://github.com/mrdoob/three.js
+
+5. @pixiv/three-vrm v3 (MIT License)
+   Copyright (c) 2019-2026 pixiv Inc.
+   https://github.com/pixiv/three-vrm
+
+6. @mediapipe/tasks-vision & face_landmarker.task (Apache License 2.0)
+   Copyright (c) Google LLC
+   https://github.com/google-ai-edge/mediapipe
+   Model asset bundled offline:
+     https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+
+7. Tailwind CSS (MIT License)
+   Copyright (c) Tailwind Labs, Inc.
+   https://github.com/tailwindlabs/tailwindcss
+
+8. Lucide Icons (ISC License)
+   Copyright (c) Lucide Contributors
+   https://github.com/lucide-icons/lucide
+
+------------------------------------------------------------------------------
+PYTHON 3.11 SIDECAR & MEDIA ENCODING
+------------------------------------------------------------------------------
+
+9. Python 3.11 Runtime (PSF License Agreement 2.0)
+   Copyright (c) Python Software Foundation
+   https://www.python.org/
+
+10. sounddevice & PortAudio (MIT License)
+    Copyright (c) Matthias Geier & PortAudio contributors
+    https://github.com/spatialaudio/python-sounddevice
+
+11. NumPy & SciPy (BSD-3-Clause License)
+    Copyright (c) NumPy & SciPy Developers
+    https://numpy.org/ | https://scipy.org/
+
+12. websockets (BSD-3-Clause License)
+    Copyright (c) Aymeric Augustin and contributors
+    https://github.com/python-websockets/websockets
+
+13. ONNX Runtime / ONNX Runtime DirectML (MIT License)
+    Copyright (c) Microsoft Corporation
+    https://github.com/microsoft/onnxruntime
+
+14. pyvirtualcam (GPL-2.0 License)
+    Copyright (c) letmaik and contributors
+    https://github.com/letmaik/pyvirtualcam
+    Distributed under GPL-3.0 compatibility with Fake Visual Studio.
+
+15. FFmpeg (ffmpeg.exe) + libx264 (GPL-3.0 License)
+    Upstream FFmpeg source: https://git.ffmpeg.org/ffmpeg.git
+    Windows static GPL build source: https://github.com/BtbN/FFmpeg-Builds
+    Pinned release tag: autobuild-2026-12-18-12-47 (FFmpeg n8.1.4-43-gfc652537fd)
+    Pinned win64 archive:
+      ffmpeg-n8.1.4-43-gfc652537fd-win64-gpl-8.1.zip
+      SHA-256: f7127b252fbcc3459b98633a28f674afd6ba5501ce30e16e3cedb47890dabc30
+    Pinned winarm64 archive:
+      ffmpeg-n8.1.4-43-gfc652537fd-winarm64-gpl-8.1.zip
+      SHA-256: d4625601ed67b10d149ed6bb86d82d6ceb616d27ae2830fd6af3e952222d9e83
+
+------------------------------------------------------------------------------
+UNBUNDLED EXTERNAL ASSETS & DRIVERS
+------------------------------------------------------------------------------
+
+User-supplied custom .vrm avatars, custom .onnx voice models, custom backdrop
+images, VB-Audio Virtual Cable, VoiceMeeter, OBS Virtual Camera, and Unity
+Capture are NOT bundled with Fake Visual Studio and remain subject to their
+respective creators' licenses.
