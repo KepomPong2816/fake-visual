@@ -1,15 +1,24 @@
 # Project Memory & Decision State
 
-## Current Verified Workspace Snapshot (`2026-12-18`)
-- **Lifecycle Stage:** **Phase 1.5 — Pre-Execution Detailed Documentation Complete** *(parked awaiting explicit authorization + 2× confirmation for Phase 2)*.
-- **Host Environment Observed:** Windows 11 (`10.0.26320.0`), Node.js `v26.14.0`, npm `11.21.3` (`pnpm` absent), `winget.exe` present, `C:\Windows\py.exe` present (host Python 3.11 x64 to be verified/installed outside sandbox upon Phase 2 authorization).
-- **Pre-Build Starter Files on Disk (7 config files):** `package.json`, `tsconfig.json`, `tsconfig.electron.json`, `vite.config.ts`, `index.html`, `src/index.css`, `.gitignore`.
-- **Git Repository:** Local Git initialized on `main` (`ADR-05`); awaiting remote URL / explicit push command if pushing upstream.
-- **Absent Until Phase 2 Approval:** `node_modules/`, `engine/`, `electron/`, `scripts/`, `public/`, `build/`, `dist*`, `release/`.
+## Current Verified Workspace Snapshot (`2026-12-21`)
+- **Lifecycle Stage:** **Phase 5 — Monitoring & Context Updating Complete (`v1.0.0` Built & Verified)**.
+- **Host Environment Observed:** Windows 11 (`10.0.26320.0`), Intel Iris Xe Graphics + NVIDIA GeForce MX450 (no NVENC chip), Node.js `v26.14.0`, npm `11.21.3`, `uv 0.14.0` (isolated `CPython 3.11.18` in `engine/.venv`, host default Python `3.15.3` untouched), Electron `35.7.5`, PyInstaller `6.22.3`, FFmpeg `n8.1.4-43-gfc652537fd` (`win64` BtbN GPL pinned, `SHA256=f7127b252fbcc3459b98633a28f674afd6ba5501ce30e16e3cedb47890dabc30`).
+- **Git Repository:** Local Git on `main` (`origin: https://github.com/KepomPong2816/fake-visual.git`); changes remain uncommitted pending manual user commit/push.
+- **Verified Automated Checks:**
+  - `npm run typecheck` (`src/` + `electron/`): **exit `0`**.
+  - `npm test` (Vitest): **7/7 files, 29/29 tests passed** (incl. 10-language i18n parity & `deviceCapabilities`).
+  - `engine\.venv\Scripts\pytest.exe engine\tests -v`: **5/5 files, 42/42 tests passed**.
+  - MCP `validate_vrm_file` (`public/models/default.vrm`): valid VRM `1.0`, `351,548` B, `19` bones, `16` expressions.
+  - Live E2E (`engine/main.py`): cleaned `24` in / `25` out audio names (`0` raw BT/ghost), valid `.wav` (`RIFF...WAVE`), valid `.mkv` (`EBML 1a45dfa3` w/ silence keepalive & `h264_qsv`), clean watchdog exit `0`, `0` orphan `ffmpeg.exe`.
+  - Packaged `--self-test` (`release\win-unpacked\resources\engine\fake-visual-engine.exe`): `"ok": true`, `providers: ["DmlExecutionProvider", "CPUExecutionProvider"]`, `ffmpeg.encoders: ["h264_qsv", "libx264"]`.
+- **Final Local Artifact (`x64` Unsigned NSIS — Per-Machine Admin Upfront):**
+  - `release\Fake-Visual-Studio-1.0.0-win-x64.exe` (`227.85 MB`, `238,919,296` B)
+  - `SHA256`: `E41B20C28518C9854AD89963711800FA4CAD7B1C86123F90DA614BA2FF875964`
+  - Manifest: `level="requireAdministrator"` (1× UAC upfront via `nsis.perMachine: true`, `nsis.allowElevation: true`).
+  - Custom NSIS hook: `build/installer.nsh` + `build/install-drivers.ps1` (optional unchecked OBS Studio & VB-Audio Virtual Cable download-on-demand installers executed synchronously inside `customInstall`, never bundled; dedicated **Installation Cancelled** wizard page on abort).
 - **Locked Decisions:** All **`ADR-01`–`ADR-37`** (`GPL-3.0` incl.) in [02 — Design Decisions Log](../v0.0.1/02-design-decisions-log.md) and specs [05](../v0.0.1/05-ipc-and-api-specification.md)–[19](../v0.0.1/19-state-machines-and-edge-cases.md).
 
-## Phase 5 Memory Update Checklist
-When completing **Phase 5 (Monitoring & Context Updating)**:
-1. Update `docs/v0.0.1/` (or snapshot `v1.0.0`) with any Phase 3/4 runtime lessons or Windows driver notes.
-2. Sync `AGENTS.md` and `.agents/plugins/fake-visual-studio/skills/` if any CLI flags or packaging fixes changed.
-3. Deliver the final `walkthrough.md` artifact recording exact observed test counts, `--self-test` JSON, and NSIS `.exe` output paths.
+## Phase 5 Memory Update Checklist (Completed)
+1. Updated `docs/v0.0.1/10-operations-and-troubleshooting.md`, `docs/agents/14-project-memory.md`, `docs/agents/15-workflow.md`, and `README.md` with verified Phase 4 runtime findings.
+2. Synced `AGENTS.md` and `.agents/plugins/fake-visual-studio/skills/` (`python-audio-sidecar`, `vrm-avatar-pipeline`).
+3. Delivered the final `walkthrough.md` artifact recording exact observed test counts, `--self-test` JSON, and NSIS `.exe` output paths.

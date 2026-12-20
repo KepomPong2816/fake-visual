@@ -45,4 +45,9 @@ description: >-
 
 ## Verification
 1. Run `npm run typecheck`
-2. Run `npm test` (confirming `poseMath`, `vrmLoader` against `default.vrm`, `vrmRig`, `hotkeys`, and `i18n.test.ts` key parity across all 10 locales pass).
+2. Run `npm test` (confirming `poseMath`, `vrmLoader` against `default.vrm`, `vrmRig`, `hotkeys`, `sidecarClient`, `deviceCapabilities`, and `i18n.test.ts` key parity across all 10 locales pass).
+
+## Verified Phase 4 Additions
+- **3 Avatar Render Modes (`3D` / `2.5D` / `2D`):** `AvatarScene.ts` supports `'3d'` and `'2.5d'` (flattened `22°` FOV + parallax framing) and disposes `bgQuadGeometry`. `Avatar2DCanvas.ts` provides a zero-WebGL `2D` PNGTuber canvas (procedural Bot-Mascot 2D + custom `Idle`/`Talk`/`Blink` sprites) with full backdrop support and `FV01` RGBA readback.
+- **Device-Tier Auto-Detection:** `src/vision/deviceCapabilities.ts` classifies host WebGL2/GPU/CPU cores into `low`/`medium`/`high` to recommend `avatarMode`, `performanceMode`, and Studio Mode `previewQuality` (`auto`/`live`/`lightweight`).
+- **Cross-Realm `ArrayBuffer` Guard:** `vrmLoader.ts` ensures buffers passed to `GLTFLoader.parse()` belong to the active JS realm so Vitest/jsdom parses Node `readFileSync()` `.vrm` files cleanly.

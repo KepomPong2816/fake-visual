@@ -35,3 +35,9 @@ description: >-
 
 ## Verification
 Run `engine\.venv\Scripts\pytest.exe engine\tests -v` to verify DSP stability, Broadcast Voice Cleanup, synthetic `.onnx` + `.onnx.json` manifest DirectML/CPU inference, ONNX fail-closed mute behavior, soft mute ramp, WS auth rejection, 5s watchdog subprocess exit, FFmpeg encoder command/privacy guards, and driver detection heuristics.
+
+## Verified Phase 4 Runtime Notes
+- **Python 3.11 Isolation via `uv`:** When the host uses Python 3.15+, create `engine/.venv` with `uv venv engine\.venv --python 3.11 --seed` (`onnxruntime-directml` and `pyvirtualcam` require Python 3.11–3.14 wheels).
+- **Real 1-Frame Encoder Probe & Silence Keepalive:** `probe_video_encoders()` runs a 1-frame null FFmpeg test per hardware codec so GPUs without NVENC (e.g., `GeForce MX450`) fall cleanly to `h264_qsv`/`libx264`. `_FfmpegSession` injects digital silence (`0.0`) after `> 100 ms` without mic data so `.mkv`/`.mp4`/RTMP never stall at 0 bytes.
+- **Windows Bluetooth Cleanup:** `device_discovery.py` cleans `@System32\drivers\bthhfenum.sys...` indirect names (including nested parentheses) and drops ghost empty-parenthesis entries (`Headphones ()`, `Input ()`, `Microphone Array 1 ()`).
+- **Control-Role Auth:** `ipc_server.py` supports optional `"role": "control"` (still requiring `hmac.compare_digest` token auth) so Electron Main can dispatch DPAPI-decrypted `stream_config` without displacing the Renderer telemetry socket.

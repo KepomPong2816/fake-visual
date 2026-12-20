@@ -52,3 +52,14 @@
   Get-Process -Name "fake-visual*","python*","ffmpeg*" -ErrorAction SilentlyContinue | Select-Object ProcessName, Id, Path
   ```
   After closing Electron cleanly (or killing Electron via Task Manager), all sidecar/FFmpeg processes must terminate within `<= 5.0s` via the WS watchdog + Win32 parent-PID monitor (`ADR-25`).
+
+---
+
+## 4. Verified Phase 4 Runtime Notes (`2026-12-21`)
+
+- **Host Python 3.15+ Compatibility (`uv`):** Because `onnxruntime-directml` and `pyvirtualcam` do not yet ship `cp315` Windows wheels on PyPI, keep `engine/.venv` isolated on **CPython 3.11** using `uv venv engine\.venv --python 3.11 --seed` (leaves the system Python untouched).
+- **Hardware Encoder Probe (`MX450` / `Iris Xe`):** `broadcast_encoder.py` executes a real 1-frame null FFmpeg test (`h264_nvenc` → `h264_amf` → `h264_qsv` → `libx264`) instead of relying solely on `ffmpeg -encoders`. Laptops with `NVIDIA GeForce MX450` (no NVENC chip) automatically skip `h264_nvenc` and select `h264_qsv` or `libx264`.
+- **Fail-Safe Silence Keepalive on FFmpeg Pipe:** When Video+Audio recording or RTMP streaming runs without an active microphone block for `> 100 ms`, `_FfmpegSession` injects digital silence (`0.0`) so output containers (`.mkv`/`.mp4`) never stall at 0 bytes.
+- **Windows Bluetooth Audio Device Names:** `device_discovery.py` cleans raw PortAudio indirect strings (`@System32\drivers\bthhfenum.sys...`, including nested parentheses) into readable labels and filters empty-parenthesis ghost entries (`Headphones ()`, `Input ()`, `Microphone Array 1 ()`).
+- **Electron Hardening:** `electron/main.ts` runs with `sandbox: true` and reads `settingsStore.getCachedSettings()` inside `minimize`/`close`/`window-all-closed` events.
+- **Standalone PyInstaller `--self-test`:** Run against `release\win-unpacked\resources\engine\fake-visual-engine.exe --self-test` (not `dist-engine/`) when verifying bundled `ffmpeg.exe` resolution (`exe_dir/../bin/ffmpeg.exe`).
