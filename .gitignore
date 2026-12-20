@@ -12,3 +12,6 @@ engine/.venv/
 Thumbs.db
 public/mediapipe/
 public/models/default.vrm
+resources/bin/*.exe
+resources/bin/*.zip
+.cache/
