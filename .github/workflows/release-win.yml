@@ -85,9 +85,9 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           if ($env:CSC_LINK) {
-            npx electron-builder --win --${{ matrix.arch }} -c.win.signExecutable=true
+            npx electron-builder --win --${{ matrix.arch }} --publish never -c.win.signExecutable=true
           } else {
-            npx electron-builder --win --${{ matrix.arch }}
+            npx electron-builder --win --${{ matrix.arch }} --publish never
           }
 
       - name: Verify installer UAC manifest (${{ matrix.arch }})
