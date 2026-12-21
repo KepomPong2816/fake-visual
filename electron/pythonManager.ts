@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { SidecarConfigSnapshot, SidecarLifecycleEvent, SidecarStatus } from './types';
 
 const MAX_LOG_LINES = 500;
-const READY_TIMEOUT_MS = 10_000;
+const READY_TIMEOUT_MS = 30_000;
 const MAX_RESTART_ATTEMPTS = 3;
 const BACKOFF_MS = [1000, 2000, 4000];
 
@@ -133,6 +133,19 @@ export class PythonSidecarManager {
     };
   }
 
+  private killChildProcess(child: ChildProcess): void {
+    const pid = child.pid;
+    try {
+      if (process.platform === 'win32' && pid) {
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => {});
+      } else {
+        child.kill('SIGKILL');
+      }
+    } catch {
+      // ignore errors terminating stale child
+    }
+  }
+
   async start(): Promise<SidecarConfigSnapshot> {
     this.stopping = false;
     if (this.restartTimer) {
@@ -141,6 +154,13 @@ export class PythonSidecarManager {
     }
     if (this.proc && this.status === 'running') {
       return this.getConfigSnapshot();
+    }
+    if (this.proc) {
+      const stale = this.proc;
+      this.proc = null;
+      if (stale.exitCode === null) {
+        this.killChildProcess(stale);
+      }
     }
 
     this.setStatus(this.restartAttempts > 0 ? 'restarting' : 'starting');
@@ -164,11 +184,16 @@ export class PythonSidecarManager {
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
+          if (this.proc === child) {
+            this.proc = null;
+          }
+          this.killChildProcess(child);
           reject(new Error(`Sidecar ready handshake timed out after ${READY_TIMEOUT_MS}ms`));
         }
       }, READY_TIMEOUT_MS);
 
       child.stdout?.on('data', (chunk: Buffer) => {
+        if (this.proc !== child) return;
         stdoutBuf += chunk.toString('utf8');
         const lines = stdoutBuf.split(/\r?\n/);
         stdoutBuf = lines.pop() ?? '';
@@ -202,12 +227,14 @@ export class PythonSidecarManager {
       });
 
       child.stderr?.on('data', (chunk: Buffer) => {
+        if (this.proc !== child) return;
         for (const line of chunk.toString('utf8').split(/\r?\n/)) {
           this.pushLog(`[stderr] ${line}`);
         }
       });
 
       child.on('error', (err) => {
+        if (this.proc !== child) return;
         this.pushLog(`Sidecar spawn error: ${err.message}`);
         if (!settled) {
           settled = true;
@@ -217,6 +244,7 @@ export class PythonSidecarManager {
       });
 
       child.on('exit', (code, signal) => {
+        if (this.proc !== child) return;
         this.proc = null;
         this.pushLog(`Sidecar exited (code=${code}, signal=${signal})`);
         if (!settled) {
@@ -232,6 +260,10 @@ export class PythonSidecarManager {
         }
       });
     }).catch((err) => {
+      if (this.proc === child) {
+        this.proc = null;
+        this.killChildProcess(child);
+      }
       this.pushLog(`Sidecar startup failed: ${err instanceof Error ? err.message : String(err)}`);
       if (!this.stopping) {
         this.scheduleAutoRestart(err instanceof Error ? err.message : String(err));

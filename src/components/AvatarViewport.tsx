@@ -193,7 +193,17 @@ export function AvatarViewport() {
     }
     const canvas = canvas2dRef.current;
     if (!canvas) return;
-    const a2d = new Avatar2DCanvas(canvas);
+    let a2d: Avatar2DCanvas;
+    try {
+      a2d = new Avatar2DCanvas(canvas);
+    } catch (err) {
+      getBridge().reportRendererError({
+        source: 'avatar-2d-canvas',
+        message: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
+      return;
+    }
     a2d.setBackdropImageUrl(imagePreviewUrl);
     a2d.setSprites(sprites2d);
     avatar2dRef.current = a2d;
@@ -220,7 +230,17 @@ export function AvatarViewport() {
     }
     const canvas = previewCanvas2dRef.current;
     if (!canvas) return;
-    const p2d = new Avatar2DCanvas(canvas);
+    let p2d: Avatar2DCanvas;
+    try {
+      p2d = new Avatar2DCanvas(canvas);
+    } catch (err) {
+      getBridge().reportRendererError({
+        source: 'avatar-2d-canvas',
+        message: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
+      return;
+    }
     p2d.setBackdropImageUrl(imagePreviewUrl);
     p2d.setSprites(sprites2d);
     preview2dRef.current = p2d;
@@ -548,7 +568,7 @@ export function AvatarViewport() {
             </div>
             <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-indigo-500/60 bg-[#0B0E14] shadow-lg">
               {effectivePreview === 'live' ? (
-                <canvas ref={previewCanvas2dRef} className="block h-full w-full" />
+                <canvas key="stage-preview-2d" ref={previewCanvas2dRef} className="block h-full w-full" />
               ) : (
                 <>
                   <div
@@ -606,9 +626,9 @@ export function AvatarViewport() {
         )}
         <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-[#1E2636] bg-[#0B0E14] shadow-2xl">
           {is2D ? (
-            <canvas ref={canvas2dRef} className="block h-full w-full" />
+            <canvas key="avatar-canvas-2d" ref={canvas2dRef} className="block h-full w-full" />
           ) : (
-            <canvas ref={canvasRef} className="block h-full w-full" />
+            <canvas key="avatar-canvas-webgl" ref={canvasRef} className="block h-full w-full" />
           )}
 
           {fadeFlash && (
