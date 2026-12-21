@@ -24,7 +24,8 @@
     "browse": "Pilih",
     "apply": "Terapkan",
     "clear": "Bersihkan",
-    "dismiss": "Tutup"
+    "dismiss": "Tutup",
+    "checking": "Memeriksa…"
   },
   "scenes": {
     "studioMode": "Mode Studio",

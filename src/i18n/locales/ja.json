@@ -24,7 +24,8 @@
     "browse": "参照",
     "apply": "適用",
     "clear": "クリア",
-    "dismiss": "閉じる"
+    "dismiss": "閉じる",
+    "checking": "確認中…"
   },
   "scenes": {
     "studioMode": "スタジオモード",

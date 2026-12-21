@@ -86,6 +86,8 @@ export interface StudioContextValue {
   sidecarLogs: string[];
   telemetry: TelemetrySnapshot;
   drivers: DriverProbeResult;
+  webcamsProbing: boolean;
+  devicesProbing: boolean;
   audioInputs: AudioDeviceInfo[];
   audioOutputs: AudioDeviceInfo[];
   webcams: MediaDeviceInfo[];
@@ -186,6 +188,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [sidecarLogs, setSidecarLogs] = useState<string[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(DEFAULT_TELEMETRY);
   const [drivers, setDrivers] = useState<DriverProbeResult>(DEFAULT_DRIVERS);
+  const [webcamsProbing, setWebcamsProbing] = useState(true);
+  const [devicesProbing, setDevicesProbing] = useState(() => isElectron);
   const [audioInputs, setAudioInputs] = useState<AudioDeviceInfo[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<AudioDeviceInfo[]>([]);
   const [webcams, setWebcams] = useState<MediaDeviceInfo[]>([]);
@@ -264,23 +268,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshWebcams = useCallback(async () => {
-    const list = await listVideoInputDevices();
-    setWebcams(list);
-    if (
-      prevWebcamCountRef.current !== null &&
-      list.length < prevWebcamCountRef.current &&
-      selectedWebcamId &&
-      !list.some((d) => d.deviceId === selectedWebcamId)
-    ) {
-      setDisconnectedDevice({
-        role: 'webcam',
-        deviceId: null,
-        deviceName: 'Webcam',
-        reason: 'devicechange',
-        silenced: false,
-      });
+    setWebcamsProbing(true);
+    try {
+      const list = await listVideoInputDevices();
+      setWebcams(list);
+      if (
+        prevWebcamCountRef.current !== null &&
+        list.length < prevWebcamCountRef.current &&
+        selectedWebcamId &&
+        !list.some((d) => d.deviceId === selectedWebcamId)
+      ) {
+        setDisconnectedDevice({
+          role: 'webcam',
+          deviceId: null,
+          deviceName: 'Webcam',
+          reason: 'devicechange',
+          silenced: false,
+        });
+      }
+      prevWebcamCountRef.current = list.length;
+    } finally {
+      setWebcamsProbing(false);
     }
-    prevWebcamCountRef.current = list.length;
   }, [selectedWebcamId]);
 
   const refreshStreamKeyState = useCallback(async () => {
@@ -301,6 +310,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const sidecar = await bridge.getSidecarConfig();
       if (!active) return;
       setSidecarStatus(sidecar.status);
+      if (sidecar.status === 'failed' || sidecar.status === 'stopped') {
+        setDevicesProbing(false);
+      }
       const logs = await bridge.getSidecarLogs();
       if (!active) return;
       setSidecarLogs(logs);
@@ -335,6 +347,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
     const unsubStatus = bridge.onSidecarStatus((ev) => {
       setSidecarStatus(ev.status);
+      if (ev.status === 'starting' || ev.status === 'restarting') {
+        setDevicesProbing(true);
+      } else if (ev.status === 'failed' || ev.status === 'stopped') {
+        setDevicesProbing(false);
+      }
     });
     const unsubTray = bridge.onTrayVisibilityChange((state) => {
       setHiddenInTray(state.hiddenInTray);
@@ -429,6 +446,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           setAudioInputs(payload.inputs);
           setAudioOutputs(payload.outputs);
           setDrivers(payload.drivers);
+          setDevicesProbing(false);
           // On initial connect / crash recovery: strictly force monitorEnabled: false
           client.sendAudioConfig(
             buildAudioConfigPayload(settingsRef.current, payload.inputs, payload.outputs, true),
@@ -592,6 +610,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     void refreshWebcams();
     const client = sidecarClientRef.current;
     if (client?.isConnected) {
+      setDevicesProbing(true);
       client.requestDevices();
       client.sendAudioConfig(
         buildAudioConfigPayload(
@@ -601,9 +620,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           false,
         ),
       );
+    } else if (sidecarStatus === 'starting' || sidecarStatus === 'restarting') {
+      setDevicesProbing(true);
     }
     setDisconnectedDevice(null);
-  }, [refreshWebcams, buildAudioConfigPayload]);
+  }, [refreshWebcams, buildAudioConfigPayload, sidecarStatus]);
 
   const sendVideoFrame = useCallback((width: number, height: number, rgba: Uint8Array) => {
     const client = sidecarClientRef.current;
@@ -1073,6 +1094,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     sidecarLogs,
     telemetry,
     drivers,
+    webcamsProbing,
+    devicesProbing,
     audioInputs,
     audioOutputs,
     webcams,

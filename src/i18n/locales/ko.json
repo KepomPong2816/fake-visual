@@ -24,7 +24,8 @@
     "browse": "찾아보기",
     "apply": "적용",
     "clear": "지우기",
-    "dismiss": "닫기"
+    "dismiss": "닫기",
+    "checking": "확인 중…"
   },
   "scenes": {
     "studioMode": "스튜디오 모드",

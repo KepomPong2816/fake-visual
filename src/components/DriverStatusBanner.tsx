@@ -19,13 +19,14 @@ export function DriverStatusBanner() {
     updateSettings,
     reconnectDevices,
     drivers,
+    devicesProbing,
     sidecarStatus,
     audioOnlyMode,
   } = useStudio();
 
   const hasDisconnect = disconnectedDevice !== null;
   const hasOnnxFail = onnxError !== null;
-  const showStandby = sidecarStatus === 'running' && !drivers.vbCable;
+  const showStandby = sidecarStatus === 'running' && !devicesProbing && !drivers.vbCable;
   const showEngineOffline = sidecarStatus === 'stopped';
 
   if (!hasOnnxFail && !hasDisconnect && !showStandby && !audioOnlyMode && !showEngineOffline) {

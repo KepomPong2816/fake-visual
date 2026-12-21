@@ -24,7 +24,8 @@
     "browse": "浏览",
     "apply": "应用",
     "clear": "清除",
-    "dismiss": "关闭"
+    "dismiss": "关闭",
+    "checking": "检测中…"
   },
   "scenes": {
     "studioMode": "演播室模式",

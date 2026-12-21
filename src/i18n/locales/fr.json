@@ -24,7 +24,8 @@
     "browse": "Parcourir",
     "apply": "Appliquer",
     "clear": "Effacer",
-    "dismiss": "Ignorer"
+    "dismiss": "Ignorer",
+    "checking": "Vérification…"
   },
   "scenes": {
     "studioMode": "Mode Studio",
