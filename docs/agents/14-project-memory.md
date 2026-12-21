@@ -3,7 +3,8 @@
 ## Current Verified Workspace Snapshot (`2026-12-21`)
 - **Lifecycle Stage:** **Phase 5 — Monitoring & Context Updating Complete (`v1.0.0` Built & Verified)**.
 - **Host Environment Observed:** Windows 11 (`10.0.26320.0`), Intel Iris Xe Graphics + NVIDIA GeForce MX450 (no NVENC chip), Node.js `v26.14.0`, npm `11.21.3`, `uv 0.14.0` (isolated `CPython 3.11.18` in `engine/.venv`, host default Python `3.15.3` untouched), Electron `35.7.5`, PyInstaller `6.22.3`, FFmpeg `n8.1.4-43-gfc652537fd` (`win64` BtbN GPL pinned, `SHA256=f7127b252fbcc3459b98633a28f674afd6ba5501ce30e16e3cedb47890dabc30`).
-- **Git Repository:** Remote `origin` (`https://github.com/KepomPong2816/fake-visual.git`) synced across feature branches (`feat/visual-avatar-ui`, `feat/python-audio-sidecar`, `feat/electron-desktop-shell`, `feat/windows-installer-ci`, `docs/v1-release-updates`, `feat/branding-assets`) merged into `main`.
+- **Git Repository:** Remote `origin` (`https://github.com/KepomPong2816/fake-visual.git`) synced across feature branches (`feat/visual-avatar-ui`, `feat/python-audio-sidecar`, `feat/electron-desktop-shell`, `feat/windows-installer-ci`, `docs/v1-release-updates`, `feat/branding-assets`, `feat/ci-pr-workflows`, `fix/ci-sha256-checkout`, `fix/win-arm64-wheels`, `feat/persistent-error-logging`, `release/v1.0.1`) merged into `main`.
+- **Release `v1.0.1`:** Adds persistent `error.log` / `app.log` (`2 MB` rotation + secret redaction), Main/Renderer/Sidecar/Updater global crash capture, React `ErrorBoundary`, **Open Logs Folder** / **Save Error Log** in Diagnostics Drawer (all 10 locales), GitHub Bug Report template (`.github/ISSUE_TEMPLATE/bug_report.yml`), and clean `win.target: [nsis]` matrix config (`x64` + `ARM64`, no combined `win.exe`).
 - **Verified Automated Checks:**
   - `npm run typecheck` (`src/` + `electron/`): **exit `0`**.
   - `npm test` (Vitest): **7/7 files, 29/29 tests passed** (incl. 10-language i18n parity & `deviceCapabilities`).
