@@ -69,7 +69,9 @@
   "tabs": {
     "voice": "Voz",
     "avatarScene": "Avatar y escena",
-    "broadcastDevices": "Emisión y dispositivos"
+    "broadcastDevices": "Emisión y dispositivos",
+    "broadcast": "Emisión",
+    "settings": "Ajustes"
   },
   "presets": {
     "bypass": "Bypass",
@@ -294,5 +296,28 @@
     "close": "Cerrar",
     "version": "Versión {{version}}",
     "ffmpegSource": "Fuente FFmpeg: github.com/BtbN/FFmpeg-Builds"
+  },
+  "settings": {
+    "updatesSection": "Actualizaciones",
+    "helpSection": "Ayuda y soporte",
+    "setupGuide": "Guía inicial",
+    "shortcuts": "Atajos",
+    "reportBug": "Reportar error",
+    "aboutLicenses": "Acerca de",
+    "openReleases": "Versiones",
+    "refreshDevices": "Actualizar",
+    "openRecordingFolder": "Abrir"
+  },
+  "shortcuts": {
+    "title": "Atajos de teclado",
+    "subtitle": "Teclas rápidas del estudio y controles de cámara.",
+    "mute": "Activar / desactivar silencio suave",
+    "chroma": "Alternar fondo chroma key",
+    "calibrate": "Calibrar y restablecer cabeza",
+    "pip": "Mostrar / ocultar webcam PiP",
+    "emotions": "Expresiones (Feliz / Enojado / Triste / Sorpresa)",
+    "loadVrm": "Cargar avatar personalizado (.vrm)",
+    "fullscreen": "Pantalla completa",
+    "panZoom": "Mover / acercar cámara del avatar"
   }
 }

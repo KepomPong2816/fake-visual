@@ -69,7 +69,9 @@
   "tabs": {
     "voice": "音声",
     "avatarScene": "アバターとシーン",
-    "broadcastDevices": "配信とデバイス"
+    "broadcastDevices": "配信とデバイス",
+    "broadcast": "配信",
+    "settings": "設定"
   },
   "presets": {
     "bypass": "バイパス",
@@ -294,5 +296,28 @@
     "close": "閉じる",
     "version": "バージョン {{version}}",
     "ffmpegSource": "FFmpeg ソース: github.com/BtbN/FFmpeg-Builds"
+  },
+  "settings": {
+    "updatesSection": "アップデート",
+    "helpSection": "ヘルプとサポート",
+    "setupGuide": "セットアップ",
+    "shortcuts": "ショートカット",
+    "reportBug": "バグ報告",
+    "aboutLicenses": "アプリ情報",
+    "openReleases": "リリース",
+    "refreshDevices": "更新",
+    "openRecordingFolder": "開く"
+  },
+  "shortcuts": {
+    "title": "キーボードショートカット",
+    "subtitle": "スタジオ操作のホットキーとカメラ操作。",
+    "mute": "ソフトミュート切替",
+    "chroma": "クロマキー背景切替",
+    "calibrate": "頭部の位置をキャリブレーション",
+    "pip": "Webカメラ PiP 切替",
+    "emotions": "表情切替（喜び・怒り・悲しみ・驚き）",
+    "loadVrm": "カスタムアバター (.vrm) を読込",
+    "fullscreen": "フルスクリーン切替",
+    "panZoom": "アバターカメラのパン / ズーム"
   }
 }

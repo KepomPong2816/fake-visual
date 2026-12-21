@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Mic, Sliders, Sparkles, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Mic, Radio, Settings, Sparkles, X } from 'lucide-react';
 import { AboutLicensesModal } from './components/AboutLicensesModal';
 import { AudioControlDock } from './components/AudioControlDock';
 import { AvatarSceneInspector } from './components/AvatarSceneInspector';
@@ -10,22 +10,45 @@ import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import { DriverStatusBanner } from './components/DriverStatusBanner';
 import { OnboardingChecklistModal } from './components/OnboardingChecklistModal';
 import { SceneStrip } from './components/SceneStrip';
+import { SettingsPanel } from './components/SettingsPanel';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { TransportBar } from './components/TransportBar';
 import { useStudioHotkeys } from './hooks/useHotkeys';
 import { I18nProvider, useI18n } from './i18n';
+import { getBridge } from './services/bridge';
 import { StudioProvider, useStudio } from './state/studioStore';
 
-type InspectorTab = 'voice' | 'avatar' | 'devices';
+type InspectorTab = 'voice' | 'avatar' | 'broadcast' | 'settings';
 
 function StudioShell() {
   const { t } = useI18n();
   const {
+    settings,
+    updateSettings,
     toggleSoftMute,
     toggleChromaKey,
     calibrateAndReset,
+    clearCalibration,
     togglePip,
     toggleEmotion,
+    clearEmotionOverride,
+    setStudioModeEnabled,
+    toggleVcam,
+    toggleRecord,
+    toggleStream,
+    reconnectDevices,
+    toggleAlwaysOnTop,
+    diagnosticsOpen,
+    setDiagnosticsOpen,
+    setOnboardingOpen,
+    setResetModalOpen,
+    setAboutModalOpen,
+    setShortcutsModalOpen,
+    loadVrmAsset,
+    setBackdropImage,
+    checkForUpdates,
     toasts,
+    pushToast,
     dismissToast,
   } = useStudio();
   const [activeTab, setActiveTab] = useState<InspectorTab>('voice');
@@ -42,10 +65,202 @@ function StudioShell() {
   );
   useStudioHotkeys(hotkeyHandlers);
 
+  // Dispatch custom native application menu actions from Electron Main
+  useEffect(() => {
+    const bridge = getBridge();
+    return bridge.onMenuAction(async (action) => {
+      switch (action) {
+        case 'file:load-vrm': {
+          try {
+            const loaded = await bridge.pickAndSaveVrm();
+            if (loaded) {
+              loadVrmAsset(loaded.bytes, loaded.fileName);
+              pushToast('success', t('avatar.vrmLoaded', { name: loaded.fileName }));
+            }
+          } catch (err) {
+            pushToast(
+              'error',
+              t('avatar.vrmError', { reason: err instanceof Error ? err.message : String(err) }),
+            );
+          }
+          break;
+        }
+        case 'file:load-backdrop': {
+          try {
+            const loaded = await bridge.pickAndSaveBackdropImage();
+            if (loaded) {
+              setBackdropImage({
+                bytes: loaded.bytes,
+                mimeType: loaded.mimeType,
+                fileName: loaded.fileName,
+              });
+              pushToast('success', t('backdrop.imageLoaded', { name: loaded.fileName }));
+            }
+          } catch (err) {
+            pushToast(
+              'error',
+              t('backdrop.imageError', { reason: err instanceof Error ? err.message : String(err) }),
+            );
+          }
+          break;
+        }
+        case 'file:load-onnx': {
+          const picked = await bridge.pickOnnxModel();
+          if (picked) {
+            updateSettings((prev) => ({
+              ...prev,
+              audio: { ...prev.audio, activePresetId: 'onnx_custom', onnxModelPath: picked.path },
+            }));
+            setActiveTab('voice');
+            pushToast('info', picked.path);
+          }
+          break;
+        }
+        case 'file:export-settings': {
+          const res = await bridge.exportSettings();
+          if (!res.canceled) pushToast('success', t('devices.exportedToast'));
+          break;
+        }
+        case 'file:import-settings': {
+          const res = await bridge.importSettings();
+          if (!res.canceled && res.settings) {
+            updateSettings(() => ({
+              ...res.settings!,
+              audio: { ...res.settings!.audio, monitorEnabled: false },
+            }));
+            pushToast('success', t('devices.importedToast'));
+          } else if (res.error) {
+            pushToast('error', res.error);
+          }
+          break;
+        }
+        case 'studio:soft-mute':
+          toggleSoftMute();
+          break;
+        case 'studio:calibrate':
+          calibrateAndReset();
+          break;
+        case 'studio:clear-calibration':
+          clearCalibration();
+          break;
+        case 'studio:chroma-key':
+          toggleChromaKey();
+          break;
+        case 'studio:toggle-pip':
+          togglePip();
+          break;
+        case 'studio:toggle-studio-mode':
+          setStudioModeEnabled(!settings.studioMode.enabled);
+          break;
+        case 'studio:avatar-3d':
+          updateSettings((prev) => ({ ...prev, avatarMode: '3d' }));
+          setActiveTab('avatar');
+          break;
+        case 'studio:avatar-25d':
+          updateSettings((prev) => ({ ...prev, avatarMode: '2.5d' }));
+          setActiveTab('avatar');
+          break;
+        case 'studio:avatar-2d':
+          updateSettings((prev) => ({ ...prev, avatarMode: '2d' }));
+          setActiveTab('avatar');
+          break;
+        case 'studio:expr-happy':
+          toggleEmotion('happy');
+          break;
+        case 'studio:expr-angry':
+          toggleEmotion('angry');
+          break;
+        case 'studio:expr-sad':
+          toggleEmotion('sad');
+          break;
+        case 'studio:expr-surprised':
+          toggleEmotion('surprised');
+          break;
+        case 'studio:expr-clear':
+          clearEmotionOverride();
+          break;
+        case 'broadcast:toggle-vcam':
+          toggleVcam();
+          break;
+        case 'broadcast:toggle-record':
+          toggleRecord();
+          break;
+        case 'broadcast:toggle-stream':
+          void toggleStream();
+          break;
+        case 'broadcast:refresh-devices':
+          reconnectDevices();
+          break;
+        case 'broadcast:restart-engine':
+          await bridge.restartSidecar();
+          break;
+        case 'broadcast:reset-settings':
+          setResetModalOpen(true);
+          break;
+        case 'view:toggle-always-on-top':
+          void toggleAlwaysOnTop();
+          break;
+        case 'view:toggle-diagnostics':
+          setDiagnosticsOpen(!diagnosticsOpen);
+          break;
+        case 'view:perf-60':
+          updateSettings((prev) => ({ ...prev, performanceMode: 'smooth_60' }));
+          break;
+        case 'view:perf-30':
+          updateSettings((prev) => ({ ...prev, performanceMode: 'performance_30' }));
+          break;
+        case 'help:setup-checklist':
+          setOnboardingOpen(true);
+          break;
+        case 'help:shortcuts':
+          setShortcutsModalOpen(true);
+          break;
+        case 'help:check-updates':
+          setActiveTab('settings');
+          pushToast('info', t('devices.updateChecking'));
+          void checkForUpdates();
+          break;
+        case 'help:about':
+          setAboutModalOpen(true);
+          break;
+        default:
+          break;
+      }
+    });
+  }, [
+    settings.studioMode.enabled,
+    diagnosticsOpen,
+    updateSettings,
+    toggleSoftMute,
+    calibrateAndReset,
+    clearCalibration,
+    toggleChromaKey,
+    togglePip,
+    setStudioModeEnabled,
+    toggleEmotion,
+    clearEmotionOverride,
+    toggleVcam,
+    toggleRecord,
+    toggleStream,
+    reconnectDevices,
+    toggleAlwaysOnTop,
+    setDiagnosticsOpen,
+    setOnboardingOpen,
+    setResetModalOpen,
+    setAboutModalOpen,
+    setShortcutsModalOpen,
+    loadVrmAsset,
+    setBackdropImage,
+    checkForUpdates,
+    pushToast,
+    t,
+  ]);
+
   const tabs: Array<{ id: InspectorTab; labelKey: string; icon: typeof Mic }> = [
     { id: 'voice', labelKey: 'tabs.voice', icon: Mic },
     { id: 'avatar', labelKey: 'tabs.avatarScene', icon: Sparkles },
-    { id: 'devices', labelKey: 'tabs.broadcastDevices', icon: Sliders },
+    { id: 'broadcast', labelKey: 'tabs.broadcast', icon: Radio },
+    { id: 'settings', labelKey: 'tabs.settings', icon: Settings },
   ];
 
   return (
@@ -59,11 +274,11 @@ function StudioShell() {
           <AvatarViewport />
         </main>
 
-        {/* 3-Tab Right Inspector */}
-        <aside className="flex w-80 shrink-0 flex-col border-l border-[#1E2636] bg-[#121722] xl:w-[360px]">
+        {/* 4-Tab Right Inspector */}
+        <aside className="flex w-80 shrink-0 flex-col border-l border-[#1E2636] bg-[#121722] xl:w-[372px]">
           <div
             role="tablist"
-            className="grid shrink-0 grid-cols-3 border-b border-[#1E2636] bg-[#121722] p-1.5 gap-1"
+            className="grid shrink-0 grid-cols-4 border-b border-[#1E2636] bg-[#121722] p-1.5 gap-1"
           >
             {tabs.map(({ id, labelKey, icon: Icon }) => {
               const selected = activeTab === id;
@@ -74,14 +289,14 @@ function StudioShell() {
                   type="button"
                   aria-selected={selected}
                   onClick={() => setActiveTab(id)}
-                  className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1.5 text-[10px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                     selected
                       ? 'bg-indigo-600 text-white shadow'
                       : 'text-slate-400 hover:bg-[#171D2B] hover:text-slate-100'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{t(labelKey)}</span>
+                  <span className="max-w-full truncate">{t(labelKey)}</span>
                 </button>
               );
             })}
@@ -90,7 +305,8 @@ function StudioShell() {
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {activeTab === 'voice' && <AudioControlDock />}
             {activeTab === 'avatar' && <AvatarSceneInspector />}
-            {activeTab === 'devices' && <DeviceBar />}
+            {activeTab === 'broadcast' && <DeviceBar />}
+            {activeTab === 'settings' && <SettingsPanel />}
           </div>
         </aside>
       </div>
@@ -102,6 +318,7 @@ function StudioShell() {
       <OnboardingChecklistModal />
       <ConfirmResetModal />
       <AboutLicensesModal />
+      <ShortcutsModal />
 
       {/* Toasts */}
       {toasts.length > 0 && (

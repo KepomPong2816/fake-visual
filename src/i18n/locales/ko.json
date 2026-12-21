@@ -69,7 +69,9 @@
   "tabs": {
     "voice": "음성",
     "avatarScene": "아바타 및 장면",
-    "broadcastDevices": "방송 및 장치"
+    "broadcastDevices": "방송 및 장치",
+    "broadcast": "방송",
+    "settings": "설정"
   },
   "presets": {
     "bypass": "원본",
@@ -294,5 +296,28 @@
     "close": "닫기",
     "version": "버전 {{version}}",
     "ffmpegSource": "FFmpeg 소스: github.com/BtbN/FFmpeg-Builds"
+  },
+  "settings": {
+    "updatesSection": "업데이트",
+    "helpSection": "도움말 및 지원",
+    "setupGuide": "초기 가이드",
+    "shortcuts": "단축키",
+    "reportBug": "버그 신고",
+    "aboutLicenses": "정보",
+    "openReleases": "릴리스",
+    "refreshDevices": "새로고침",
+    "openRecordingFolder": "열기"
+  },
+  "shortcuts": {
+    "title": "키보드 단축키",
+    "subtitle": "빠른 스튜디오 단축키 및 뷰포트 조작.",
+    "mute": "소프트 음소거 전환",
+    "chroma": "크로마키 배경 전환",
+    "calibrate": "머리 각도 보정 및 초기화",
+    "pip": "웹캠 PiP 전환",
+    "emotions": "표정 전환 (기쁨 / 화남 / 슬픔 / 놀람)",
+    "loadVrm": "사용자 아바타 (.vrm) 불러오기",
+    "fullscreen": "전체 화면 전환",
+    "panZoom": "아바타 카메라 이동 / 확대"
   }
 }

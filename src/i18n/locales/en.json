@@ -69,7 +69,9 @@
   "tabs": {
     "voice": "Voice",
     "avatarScene": "Avatar & Scene",
-    "broadcastDevices": "Broadcast & Devices"
+    "broadcastDevices": "Broadcast & Devices",
+    "broadcast": "Broadcast",
+    "settings": "Settings"
   },
   "presets": {
     "bypass": "Bypass",
@@ -294,5 +296,28 @@
     "close": "Close",
     "version": "Version {{version}}",
     "ffmpegSource": "FFmpeg source: github.com/BtbN/FFmpeg-Builds"
+  },
+  "settings": {
+    "updatesSection": "Updates",
+    "helpSection": "Help & Support",
+    "setupGuide": "Setup Guide",
+    "shortcuts": "Shortcuts",
+    "reportBug": "Report Bug",
+    "aboutLicenses": "About",
+    "openReleases": "Releases",
+    "refreshDevices": "Refresh",
+    "openRecordingFolder": "Open"
+  },
+  "shortcuts": {
+    "title": "Keyboard Shortcuts",
+    "subtitle": "Quick studio hotkeys and viewport controls.",
+    "mute": "Toggle Soft Mute",
+    "chroma": "Toggle Chroma Key Backdrop",
+    "calibrate": "Calibrate & Reset Head Pose",
+    "pip": "Toggle Webcam PiP",
+    "emotions": "Toggle Expressions (Happy / Angry / Sad / Surprised)",
+    "loadVrm": "Load Custom Avatar (.vrm)",
+    "fullscreen": "Toggle Fullscreen",
+    "panZoom": "Pan / Zoom Avatar Camera"
   }
 }

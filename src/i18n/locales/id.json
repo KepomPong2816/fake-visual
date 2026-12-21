@@ -69,7 +69,9 @@
   "tabs": {
     "voice": "Suara",
     "avatarScene": "Avatar & Adegan",
-    "broadcastDevices": "Siaran & Perangkat"
+    "broadcastDevices": "Siaran & Perangkat",
+    "broadcast": "Siaran",
+    "settings": "Pengaturan"
   },
   "presets": {
     "bypass": "Asli",
@@ -294,5 +296,28 @@
     "close": "Tutup",
     "version": "Versi {{version}}",
     "ffmpegSource": "Sumber FFmpeg: github.com/BtbN/FFmpeg-Builds"
+  },
+  "settings": {
+    "updatesSection": "Pembaruan",
+    "helpSection": "Bantuan & Dukungan",
+    "setupGuide": "Panduan Awal",
+    "shortcuts": "Pintasan",
+    "reportBug": "Lapor Bug",
+    "aboutLicenses": "Tentang",
+    "openReleases": "Rilis",
+    "refreshDevices": "Segarkan",
+    "openRecordingFolder": "Buka"
+  },
+  "shortcuts": {
+    "title": "Pintasan Keyboard",
+    "subtitle": "Hotkey cepat studio dan kontrol kamera avatar.",
+    "mute": "Aktif / Nonaktif Soft Mute",
+    "chroma": "Tukar Latar Chroma Key",
+    "calibrate": "Kalibrasi & Reset Posisi Kepala",
+    "pip": "Tampilkan / Sembunyikan Webcam PiP",
+    "emotions": "Ekspresi Cepat (Senang / Marah / Sedih / Kaget)",
+    "loadVrm": "Muat Avatar Kustom (.vrm)",
+    "fullscreen": "Layar Penuh",
+    "panZoom": "Geser / Perbesar Kamera Avatar"
   }
 }

@@ -83,6 +83,8 @@ const ALLOWLISTED_DRIVERS = {
   vbcable: 'https://vb-audio.com/Cable/',
   obs: 'https://obsproject.com/',
   unitycapture: 'https://github.com/schellingb/UnityCapture',
+  bugReport: 'https://github.com/KepomPong2816/fake-visual/issues/new?template=bug_report.yml',
+  releases: 'https://github.com/KepomPong2816/fake-visual/releases',
 } as const;
 
 let stubSettings: StudioSettings | null = null;
@@ -266,6 +268,9 @@ const offlineStub: FakeVisualAPI = {
   async pickRecordingDir() {
     return null;
   },
+  async openRecordingFolder() {
+    return { ok: false, path: '' };
+  },
   async setAlwaysOnTop(enabled) {
     return enabled;
   },
@@ -286,6 +291,9 @@ const offlineStub: FakeVisualAPI = {
     if (!url) return false;
     window.open(url, '_blank', 'noopener,noreferrer');
     return true;
+  },
+  onMenuAction() {
+    return () => {};
   },
   async checkForUpdates() {},
   async downloadUpdate() {},

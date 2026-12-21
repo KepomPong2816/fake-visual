@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('fakeVisual', {
 
   pickOnnxModel: () => ipcRenderer.invoke('onnx:pick-model'),
   pickRecordingDir: () => ipcRenderer.invoke('recording:pick-output-dir'),
+  openRecordingFolder: () => ipcRenderer.invoke('recording:open-output-dir'),
 
   setAlwaysOnTop: (enabled: boolean) => ipcRenderer.invoke('window:set-always-on-top', enabled),
   onTrayVisibilityChange: (cb: (state: { hiddenInTray: boolean }) => void) =>
@@ -70,8 +71,9 @@ contextBridge.exposeInMainWorld('fakeVisual', {
     muted: boolean;
   }) => ipcRenderer.send('tray:sync-labels', labels),
 
-  openDriverUrl: (driver: 'vbcable' | 'obs' | 'unitycapture') =>
+  openDriverUrl: (driver: 'vbcable' | 'obs' | 'unitycapture' | 'bugReport' | 'releases') =>
     ipcRenderer.invoke('shell:open-driver-url', driver),
+  onMenuAction: (cb: (action: string) => void) => subscribe<string>('menu:on-action', cb),
 
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),

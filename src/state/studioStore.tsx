@@ -120,6 +120,8 @@ export interface StudioContextValue {
   setResetModalOpen: (open: boolean) => void;
   aboutModalOpen: boolean;
   setAboutModalOpen: (open: boolean) => void;
+  shortcutsModalOpen: boolean;
+  setShortcutsModalOpen: (open: boolean) => void;
   diagnosticsOpen: boolean;
   setDiagnosticsOpen: (open: boolean) => void;
   toasts: ToastItem[];
@@ -204,6 +206,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [transitionNonce, setTransitionNonce] = useState(0);
@@ -1104,6 +1107,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setResetModalOpen,
     aboutModalOpen,
     setAboutModalOpen,
+    shortcutsModalOpen,
+    setShortcutsModalOpen,
     diagnosticsOpen,
     setDiagnosticsOpen,
     toasts,
