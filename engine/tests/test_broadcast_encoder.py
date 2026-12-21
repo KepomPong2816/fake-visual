@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 
 from engine.audio_pipeline import AudioPipeline
 from engine.broadcast_encoder import (
+    BroadcastEncoder,
     build_record_command,
     build_stream_command,
     find_ffmpeg_binary,
@@ -88,3 +91,15 @@ def test_fv01_roundtrip_and_post_processed_audio_tee():
     pipe.process_offline_block(loud)
     pipe.process_offline_block(loud)
     assert np.all(captured[-1] == 0.0)
+
+
+def test_broadcast_encoder_starts_without_blocking_and_resolves_hw_probe():
+    t0 = time.monotonic()
+    enc = BroadcastEncoder()
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0, f"Expected non-blocking BroadcastEncoder init (<1s), got {elapsed:.2f}s"
+    if enc.ffmpeg_path:
+        assert "libx264" in enc.encoders
+        probed = enc._ensure_encoders_probed(timeout=10.0)
+        assert "libx264" in probed
+        assert all(e in ("h264_nvenc", "h264_amf", "h264_qsv", "libx264") for e in probed)

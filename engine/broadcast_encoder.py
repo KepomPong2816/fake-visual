@@ -457,12 +457,37 @@ class BroadcastEncoder:
     ) -> None:
         self._on_error = on_error
         self.ffmpeg_path: str | None = find_ffmpeg_binary()
-        self.encoders: list[str] = probe_video_encoders(self.ffmpeg_path)
         self._lock = threading.Lock()
+        self.encoders: list[str] = ["libx264"] if self.ffmpeg_path else []
+        self._probe_thread: threading.Thread | None = None
+        if self.ffmpeg_path:
+            self._probe_thread = threading.Thread(
+                target=self._run_encoder_probe,
+                args=(self.ffmpeg_path,),
+                name="FfmpegEncoderProbe",
+                daemon=True,
+            )
+            self._probe_thread.start()
         self._rec_session: _FfmpegSession | None = None
         self._stream_session: _FfmpegSession | None = None
         self._last_stream_key: str = ""
         self._stream_bitrate_kbps: float = 0.0
+
+    def _run_encoder_probe(self, ffmpeg_path: str) -> None:
+        try:
+            probed = probe_video_encoders(ffmpeg_path)
+            if probed:
+                with self._lock:
+                    self.encoders = probed
+        except Exception:
+            pass
+
+    def _ensure_encoders_probed(self, timeout: float = 3.0) -> list[str]:
+        t = self._probe_thread
+        if t is not None and t.is_alive():
+            t.join(timeout=timeout)
+        with self._lock:
+            return list(self.encoders)
 
     @property
     def ffmpeg_available(self) -> bool:
@@ -512,7 +537,7 @@ class BroadcastEncoder:
         out_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         out_file = str(out_dir / f"fake-visual-{stamp}.{cfg.format}")
-        encoder = resolve_encoder(cfg.encoder, self.encoders)
+        encoder = resolve_encoder(cfg.encoder, self._ensure_encoders_probed())
 
         audio_only = cfg.mode == "audio_only"
         audio_pipe: _WinNamedPipe | None = None
@@ -566,7 +591,7 @@ class BroadcastEncoder:
             return
 
         self._last_stream_key = cfg.stream_key
-        encoder = resolve_encoder(cfg.encoder, self.encoders)
+        encoder = resolve_encoder(cfg.encoder, self._ensure_encoders_probed())
         audio_pipe = _WinNamedPipe("fake-visual-stream-audio")
         cmd = build_stream_command(self.ffmpeg_path, cfg, encoder, audio_pipe.path, "pipe:0")
 

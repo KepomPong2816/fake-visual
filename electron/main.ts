@@ -475,8 +475,9 @@ if (!gotLock) {
       resourcesPath: process.resourcesPath,
       callbacks: {
         onLog: (line) => {
-          const isErr = SIDECAR_ERROR_RE.test(line);
-          errorLogger?.log(isErr ? 'error' : 'info', 'sidecar', line);
+          const stripped = line.replace(/^\[\d{4}-\d{2}-\d{2}T[^\]]+\]\s*/, '');
+          const isErr = SIDECAR_ERROR_RE.test(stripped);
+          errorLogger?.log(isErr ? 'error' : 'info', 'sidecar', stripped);
           mainWindow?.webContents.send('sidecar:on-log', line);
         },
         onStatus: (ev) => {
