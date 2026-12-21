@@ -27,9 +27,7 @@ extraResources:
 
 win:
   target:
-    - target: nsis
-      arch:
-        - x64
+    - nsis
   icon: build/icon.ico
   artifactName: Fake-Visual-Studio-${version}-win-${arch}.${ext}
   signExecutable: false

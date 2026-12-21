@@ -45,7 +45,7 @@ export function AboutLicensesModal() {
               <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300">
                 <Shield className="h-3 w-3" />
                 <span>{t('about.license')}</span>
-                <span className="text-slate-400">· {t('about.version', { version: '1.0.0' })}</span>
+                <span className="text-slate-400">· {t('about.version', { version: '1.0.1' })}</span>
               </p>
             </div>
           </div>
