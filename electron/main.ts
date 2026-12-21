@@ -8,6 +8,7 @@ import { SettingsStore } from './settingsStore';
 import {
   ALLOWLISTED_DRIVER_URLS,
   normalizeLocale,
+  type MenuActionId,
   type StreamStartRequestWithoutKey,
   type StudioSettings,
   type UpdaterEvent,
@@ -86,6 +87,247 @@ function updateTrayMenu(): void {
     },
   ]);
   tray.setContextMenu(menu);
+}
+
+function sendMenuAction(action: MenuActionId): void {
+  if (!mainWindow) return;
+  if (!mainWindow.isVisible() || mainWindow.isMinimized()) {
+    showMainWindow();
+  }
+  mainWindow.webContents.send('menu:on-action', action);
+}
+
+function resolveRecordingDir(): string {
+  const osLocale = normalizeLocale(app.getLocale());
+  const custom = settingsStore?.getCachedSettings(osLocale).recording.outputDir;
+  return custom && custom.trim() ? custom : path.join(app.getPath('videos'), 'Fake Visual');
+}
+
+function buildApplicationMenu(): void {
+  const osLocale = normalizeLocale(app.getLocale());
+  const current = settingsStore?.getCachedSettings(osLocale);
+  const alwaysOnTop = Boolean(current?.alwaysOnTop);
+
+  const openLogs = () => {
+    const dir = errorLogger?.getLogDir() ?? path.join(app.getPath('userData'), 'logs');
+    void shell.openPath(dir);
+  };
+
+  const exportLogs = async () => {
+    const result = await dialog.showSaveDialog({
+      title: 'Save Error Log Report',
+      defaultPath: 'fake-visual-error-report.log',
+      filters: [{ name: 'Log File', extensions: ['log', 'txt'] }],
+    });
+    if (result.canceled || !result.filePath) return;
+    try {
+      errorLogger?.exportDiagnosticBundle(result.filePath, sidecarManager.getLogs(), {
+        AppVersion: app.getVersion(),
+        Platform: `${process.platform}-${process.arch}`,
+        Electron: process.versions.electron,
+        Node: process.versions.node,
+        SidecarStatus: sidecarManager.getConfigSnapshot().status,
+      });
+    } catch (err) {
+      errorLogger?.log(
+        'error',
+        'main',
+        'Failed to export diagnostic log bundle from menu',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  };
+
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'Load Custom Avatar (.vrm)…',
+          accelerator: 'CmdOrCtrl+O',
+          click: () => sendMenuAction('file:load-vrm'),
+        },
+        {
+          label: 'Load Backdrop Image…',
+          click: () => sendMenuAction('file:load-backdrop'),
+        },
+        {
+          label: 'Load Custom ONNX Voice Model (.onnx)…',
+          click: () => sendMenuAction('file:load-onnx'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Export Settings (.json)…',
+          click: () => sendMenuAction('file:export-settings'),
+        },
+        {
+          label: 'Import Settings (.json)…',
+          click: () => sendMenuAction('file:import-settings'),
+        },
+        {
+          label: 'Open Recording Folder',
+          click: () => {
+            const dir = resolveRecordingDir();
+            try {
+              fs.mkdirSync(dir, { recursive: true });
+            } catch {
+              // ignore mkdir errors
+            }
+            void shell.openPath(dir);
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Minimize to System Tray',
+          click: () => {
+            if (mainWindow && !isQuitting) {
+              mainWindow.hide();
+              mainWindow.webContents.send('window:on-tray-visibility', { hiddenInTray: true });
+            }
+          },
+        },
+        {
+          label: 'Quit Fake Visual Studio',
+          accelerator: 'CmdOrCtrl+Q',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ],
+    },
+    {
+      label: 'Studio',
+      submenu: [
+        { label: 'Toggle Soft Mute', click: () => sendMenuAction('studio:soft-mute') },
+        { label: 'Calibrate & Reset Head Pose', click: () => sendMenuAction('studio:calibrate') },
+        { label: 'Clear Calibration', click: () => sendMenuAction('studio:clear-calibration') },
+        { label: 'Toggle Chroma Key Backdrop', click: () => sendMenuAction('studio:chroma-key') },
+        { label: 'Toggle Webcam PiP', click: () => sendMenuAction('studio:toggle-pip') },
+        { label: 'Toggle Studio Mode', click: () => sendMenuAction('studio:toggle-studio-mode') },
+        { type: 'separator' },
+        {
+          label: 'Avatar Render Mode',
+          submenu: [
+            { label: '3D VRM', click: () => sendMenuAction('studio:avatar-3d') },
+            { label: '2.5D Toon-Flat', click: () => sendMenuAction('studio:avatar-25d') },
+            { label: '2D PNGTuber', click: () => sendMenuAction('studio:avatar-2d') },
+          ],
+        },
+        {
+          label: 'Expressions',
+          submenu: [
+            { label: 'Happy (1)', click: () => sendMenuAction('studio:expr-happy') },
+            { label: 'Angry (2)', click: () => sendMenuAction('studio:expr-angry') },
+            { label: 'Sad (3)', click: () => sendMenuAction('studio:expr-sad') },
+            { label: 'Surprised (4)', click: () => sendMenuAction('studio:expr-surprised') },
+            { type: 'separator' },
+            { label: 'Clear Expression', click: () => sendMenuAction('studio:expr-clear') },
+          ],
+        },
+      ],
+    },
+    {
+      label: 'Broadcast',
+      submenu: [
+        { label: 'Start / Stop Virtual Camera', click: () => sendMenuAction('broadcast:toggle-vcam') },
+        { label: 'Start / Stop Recording', click: () => sendMenuAction('broadcast:toggle-record') },
+        { label: 'Start / Stop RTMP Stream', click: () => sendMenuAction('broadcast:toggle-stream') },
+        { type: 'separator' },
+        {
+          label: 'Refresh Audio & Webcam Devices',
+          click: () => sendMenuAction('broadcast:refresh-devices'),
+        },
+        {
+          label: 'Restart Python Audio Engine',
+          click: () => sendMenuAction('broadcast:restart-engine'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Reset Settings to Defaults…',
+          click: () => sendMenuAction('broadcast:reset-settings'),
+        },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        {
+          label: 'Always on Top',
+          type: 'checkbox',
+          checked: alwaysOnTop,
+          click: () => sendMenuAction('view:toggle-always-on-top'),
+        },
+        {
+          label: 'Toggle Diagnostics Drawer',
+          click: () => sendMenuAction('view:toggle-diagnostics'),
+        },
+        { role: 'togglefullscreen' },
+        { type: 'separator' },
+        {
+          label: 'Performance Mode',
+          submenu: [
+            { label: 'Smooth 60 FPS', click: () => sendMenuAction('view:perf-60') },
+            { label: 'Performance Mode (30 FPS)', click: () => sendMenuAction('view:perf-30') },
+          ],
+        },
+        { type: 'separator' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { role: 'resetZoom' },
+        { role: 'reload' },
+        ...(!app.isPackaged
+          ? ([{ type: 'separator' }, { role: 'toggleDevTools' }] as Electron.MenuItemConstructorOptions[])
+          : []),
+      ],
+    },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'Setup Checklist / First-Run Guide',
+          click: () => sendMenuAction('help:setup-checklist'),
+        },
+        {
+          label: 'Keyboard Shortcuts…',
+          click: () => sendMenuAction('help:shortcuts'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Download Virtual Drivers',
+          submenu: [
+            {
+              label: 'VB-Audio Virtual Cable (Virtual Mic)',
+              click: () => void shell.openExternal(ALLOWLISTED_DRIVER_URLS.vbcable),
+            },
+            {
+              label: 'OBS Studio (Virtual Camera)',
+              click: () => void shell.openExternal(ALLOWLISTED_DRIVER_URLS.obs),
+            },
+            {
+              label: 'Unity Capture (Virtual Camera)',
+              click: () => void shell.openExternal(ALLOWLISTED_DRIVER_URLS.unitycapture),
+            },
+          ],
+        },
+        { type: 'separator' },
+        { label: 'Open Logs Folder', click: openLogs },
+        { label: 'Save Error Log Report (.log)…', click: () => void exportLogs() },
+        {
+          label: 'Report a Bug on GitHub',
+          click: () => void shell.openExternal(ALLOWLISTED_DRIVER_URLS.bugReport),
+        },
+        { type: 'separator' },
+        { label: 'Check for Updates…', click: () => sendMenuAction('help:check-updates') },
+        {
+          label: 'About Fake Visual Studio & Licenses',
+          click: () => sendMenuAction('help:about'),
+        },
+      ],
+    },
+  ];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function createTray(): void {
@@ -377,12 +619,23 @@ function registerIpcHandlers(): void {
     if (res.canceled || !res.filePaths[0]) return null;
     return res.filePaths[0];
   });
+  ipcMain.handle('recording:open-output-dir', async () => {
+    const dir = resolveRecordingDir();
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      // ignore mkdir failures
+    }
+    const errMsg = await shell.openPath(dir);
+    return { ok: errMsg === '', path: dir };
+  });
 
   // Window, Locale, Tray & Driver URL allowlist
   ipcMain.handle('window:set-always-on-top', (_ev, enabled: boolean) => {
     const flag = Boolean(enabled);
     mainWindow?.setAlwaysOnTop(flag);
     settingsStore.saveSettings({ alwaysOnTop: flag });
+    buildApplicationMenu();
     return flag;
   });
   ipcMain.handle('locale:get-os-locale', () => normalizeLocale(app.getLocale()));
@@ -495,6 +748,7 @@ if (!gotLock) {
 
     configureUpdater();
     registerIpcHandlers();
+    buildApplicationMenu();
     createTray();
     mainWindow = createMainWindow();
     void sidecarManager.start().then((snap) => {

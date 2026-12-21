@@ -361,6 +361,7 @@ export interface FakeVisualAPI {
   loadLastBackdropImage(): Promise<LoadedImageAsset | null>;
   pickOnnxModel(): Promise<OnnxPickedModel | null>;
   pickRecordingDir(): Promise<string | null>;
+  openRecordingFolder(): Promise<{ ok: boolean; path: string }>;
   setAlwaysOnTop(enabled: boolean): Promise<boolean>;
   onTrayVisibilityChange(cb: (state: { hiddenInTray: boolean }) => void): () => void;
   onTraySoftMuteToggle?(cb: () => void): () => void;
@@ -371,7 +372,10 @@ export interface FakeVisualAPI {
     quit: string;
     muted: boolean;
   }): void;
-  openDriverUrl(driver: 'vbcable' | 'obs' | 'unitycapture'): Promise<boolean>;
+  openDriverUrl(
+    driver: 'vbcable' | 'obs' | 'unitycapture' | 'bugReport' | 'releases',
+  ): Promise<boolean>;
+  onMenuAction(cb: (action: string) => void): () => void;
   checkForUpdates(): Promise<void>;
   downloadUpdate(): Promise<void>;
   quitAndInstall(): void;

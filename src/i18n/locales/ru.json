@@ -69,7 +69,9 @@
   "tabs": {
     "voice": "Голос",
     "avatarScene": "Аватар и сцена",
-    "broadcastDevices": "Эфир и устройства"
+    "broadcastDevices": "Эфир и устройства",
+    "broadcast": "Эфир",
+    "settings": "Настройки"
   },
   "presets": {
     "bypass": "Оригинал",
@@ -294,5 +296,28 @@
     "close": "Закрыть",
     "version": "Версия {{version}}",
     "ffmpegSource": "Исходник FFmpeg: github.com/BtbN/FFmpeg-Builds"
+  },
+  "settings": {
+    "updatesSection": "Обновления",
+    "helpSection": "Помощь и поддержка",
+    "setupGuide": "Мастер",
+    "shortcuts": "Клавиши",
+    "reportBug": "Сообщить об ошибке",
+    "aboutLicenses": "О программе",
+    "openReleases": "Релизы",
+    "refreshDevices": "Обновить",
+    "openRecordingFolder": "Открыть"
+  },
+  "shortcuts": {
+    "title": "Горячие клавиши",
+    "subtitle": "Быстрые клавиши студии и управление камерой.",
+    "mute": "Вкл / выкл мягкое отключение звука",
+    "chroma": "Переключить хромакей",
+    "calibrate": "Калибровка и сброс головы",
+    "pip": "Показать / скрыть веб-камеру PiP",
+    "emotions": "Эмоции (Радость / Злость / Грусть / Удивление)",
+    "loadVrm": "Загрузить аватар (.vrm)",
+    "fullscreen": "Полный экран",
+    "panZoom": "Сдвиг / масштаб камеры аватара"
   }
 }

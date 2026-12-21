@@ -69,7 +69,9 @@
   "tabs": {
     "voice": "声音",
     "avatarScene": "形象与场景",
-    "broadcastDevices": "播出与设备"
+    "broadcastDevices": "播出与设备",
+    "broadcast": "直播",
+    "settings": "设置"
   },
   "presets": {
     "bypass": "原声",
@@ -294,5 +296,28 @@
     "close": "关闭",
     "version": "版本 {{version}}",
     "ffmpegSource": "FFmpeg 源码: github.com/BtbN/FFmpeg-Builds"
+  },
+  "settings": {
+    "updatesSection": "检查更新",
+    "helpSection": "帮助与支持",
+    "setupGuide": "设置向导",
+    "shortcuts": "快捷键",
+    "reportBug": "报告问题",
+    "aboutLicenses": "关于",
+    "openReleases": "发布页",
+    "refreshDevices": "刷新",
+    "openRecordingFolder": "打开"
+  },
+  "shortcuts": {
+    "title": "键盘快捷键",
+    "subtitle": "常用工作台热键与视角控制。",
+    "mute": "切换软静音",
+    "chroma": "切换色度键背景",
+    "calibrate": "校准并重置头部姿态",
+    "pip": "显示 / 隐藏摄像头画中画",
+    "emotions": "切换表情（开心 / 生气 / 难过 / 惊讶）",
+    "loadVrm": "加载自定义模型 (.vrm)",
+    "fullscreen": "切换全屏",
+    "panZoom": "平移 / 缩放角色视角"
   }
 }

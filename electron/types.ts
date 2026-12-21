@@ -227,7 +227,44 @@ export const ALLOWLISTED_DRIVER_URLS = {
   vbcable: 'https://vb-audio.com/Cable/',
   obs: 'https://obsproject.com/',
   unitycapture: 'https://github.com/schellingb/UnityCapture',
+  bugReport: 'https://github.com/KepomPong2816/fake-visual/issues/new?template=bug_report.yml',
+  releases: 'https://github.com/KepomPong2816/fake-visual/releases',
 } as const;
+
+export type MenuActionId =
+  | 'file:load-vrm'
+  | 'file:load-backdrop'
+  | 'file:load-onnx'
+  | 'file:export-settings'
+  | 'file:import-settings'
+  | 'studio:soft-mute'
+  | 'studio:calibrate'
+  | 'studio:clear-calibration'
+  | 'studio:chroma-key'
+  | 'studio:toggle-pip'
+  | 'studio:toggle-studio-mode'
+  | 'studio:avatar-3d'
+  | 'studio:avatar-25d'
+  | 'studio:avatar-2d'
+  | 'studio:expr-happy'
+  | 'studio:expr-angry'
+  | 'studio:expr-sad'
+  | 'studio:expr-surprised'
+  | 'studio:expr-clear'
+  | 'broadcast:toggle-vcam'
+  | 'broadcast:toggle-record'
+  | 'broadcast:toggle-stream'
+  | 'broadcast:refresh-devices'
+  | 'broadcast:restart-engine'
+  | 'broadcast:reset-settings'
+  | 'view:toggle-always-on-top'
+  | 'view:toggle-diagnostics'
+  | 'view:perf-60'
+  | 'view:perf-30'
+  | 'help:setup-checklist'
+  | 'help:shortcuts'
+  | 'help:check-updates'
+  | 'help:about';
 
 export function normalizeLocale(raw?: string | null): SupportedLocale {
   if (!raw) return 'en';
