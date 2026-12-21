@@ -21,6 +21,14 @@ contextBridge.exposeInMainWorld('fakeVisual', {
   onSidecarLog: (cb: (line: string) => void) => subscribe<string>('sidecar:on-log', cb),
   onSidecarStatus: (cb: (status: SidecarLifecycleEvent) => void) =>
     subscribe<SidecarLifecycleEvent>('sidecar:on-status', cb),
+  reportRendererError: (payload: {
+    source?: string;
+    message: string;
+    stack?: string;
+    context?: string;
+  }) => ipcRenderer.send('diagnostics:report-renderer-error', payload),
+  openLogsFolder: () => ipcRenderer.invoke('diagnostics:open-logs-folder'),
+  exportErrorLog: () => ipcRenderer.invoke('diagnostics:export-error-log'),
 
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (partial: Partial<StudioSettings>) => ipcRenderer.invoke('settings:save', partial),

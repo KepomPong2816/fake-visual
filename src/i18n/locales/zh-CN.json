@@ -266,7 +266,9 @@
     "copyLogs": "复制日志",
     "restartSidecar": "重启引擎",
     "empty": "暂无引擎日志。",
-    "statusLabel": "引擎状态"
+    "statusLabel": "引擎状态",
+    "openLogsFolder": "打开日志文件夹",
+    "exportErrorLog": "保存错误日志"
   },
   "tray": {
     "showStudio": "显示演播室",

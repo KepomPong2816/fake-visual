@@ -266,7 +266,9 @@
     "copyLogs": "Копировать логи",
     "restartSidecar": "Перезапуск движка",
     "empty": "Логов пока нет.",
-    "statusLabel": "Статус движка"
+    "statusLabel": "Статус движка",
+    "openLogsFolder": "Открыть папку логов",
+    "exportErrorLog": "Сохранить лог ошибок"
   },
   "tray": {
     "showStudio": "Показать студию",

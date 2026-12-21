@@ -266,7 +266,9 @@
     "copyLogs": "Copiar logs",
     "restartSidecar": "Reiniciar motor",
     "empty": "Sem logs ainda.",
-    "statusLabel": "Status do motor"
+    "statusLabel": "Status do motor",
+    "openLogsFolder": "Abrir pasta de logs",
+    "exportErrorLog": "Salvar log de erros"
   },
   "tray": {
     "showStudio": "Mostrar estúdio",

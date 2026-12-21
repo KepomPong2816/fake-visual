@@ -266,7 +266,9 @@
     "copyLogs": "로그 복사",
     "restartSidecar": "엔진 재시작",
     "empty": "엔진 로그가 없습니다.",
-    "statusLabel": "엔진 상태"
+    "statusLabel": "엔진 상태",
+    "openLogsFolder": "로그 폴더 열기",
+    "exportErrorLog": "오류 로그 저장"
   },
   "tray": {
     "showStudio": "스튜디오 표시",

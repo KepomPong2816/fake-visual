@@ -266,7 +266,9 @@
     "copyLogs": "Logs kopieren",
     "restartSidecar": "Engine neu starten",
     "empty": "Noch keine Protokolle.",
-    "statusLabel": "Engine-Status"
+    "statusLabel": "Engine-Status",
+    "openLogsFolder": "Log-Ordner öffnen",
+    "exportErrorLog": "Fehlerlog speichern"
   },
   "tray": {
     "showStudio": "Studio zeigen",

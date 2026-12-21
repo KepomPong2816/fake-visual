@@ -120,6 +120,25 @@ const offlineStub: FakeVisualAPI = {
   onSidecarStatus() {
     return () => {};
   },
+  reportRendererError(payload) {
+    console.error('[renderer-error]', payload);
+  },
+  async openLogsFolder() {
+    return { ok: false, path: '' };
+  },
+  async exportErrorLog() {
+    const blob = new Blob(
+      [`Fake Visual Studio Error Report\nGenerated: ${new Date().toISOString()}\n(No desktop log file in browser preview)\n`],
+      { type: 'text/plain' },
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fake-visual-error-report.log';
+    a.click();
+    URL.revokeObjectURL(url);
+    return { canceled: false, filePath: 'fake-visual-error-report.log' };
+  },
   async loadSettings() {
     stubSettings = readLocalSettings();
     stubSettings.audio.monitorEnabled = false;

@@ -44,9 +44,18 @@
 
 ---
 
-## 3. Diagnostics Drawer & Process Health Verification
+## 3. Diagnostics Drawer, Persistent Error Logs & Process Health
 
-- **Diagnostics Drawer (`Copy Logs`):** Aggregates Electron Main lifecycle events (`3×` restart counter, `--port`), sanitized sidecar stdout/stderr ring buffer (`<= 500` lines), WebSocket close codes (`4001`), and `ffmpeg` redacted errors.
+- **Persistent Log Files (`electron/errorLogger.ts`):**
+  - Stored under `%APPDATA%\Fake Visual Studio\logs\`:
+    - `error.log` — `error` & `fatal` events across **Electron Main** (`uncaughtException`, `unhandledRejection`, `child-process-gone`), **Renderer** (`window.error`, `unhandledrejection`, React `ErrorBoundary`, `render-process-gone`), **Python Sidecar** (error/traceback lines & `crashed`/`error` status), and **Auto-Updater**.
+    - `app.log` — full session timeline including session headers and info/warn/error entries.
+  - **Automatic Log Rotation:** Rotates to `error.log.1` / `app.log.1` at `2 MB` per file.
+  - **Automatic Secret Redaction:** Masks session tokens, registered secrets, RTMP URL stream keys, and JSON `"streamKey"` / `"token"` values as `***REDACTED***`.
+- **Diagnostics Drawer (`Copy Logs`, `Open Logs Folder`, `Save Error Log`):**
+  - Click **Open Logs Folder** to inspect `error.log` / `app.log` directly in Explorer.
+  - Click **Save Error Log** to export a redacted combined diagnostic report (`fake-visual-error-report.log`) containing the tail of `error.log`, `app.log`, app metadata, and the sidecar ring buffer (`<= 500` lines).
+- **Reporting Bugs on GitHub:** Use the **Bug Report** issue template (`.github/ISSUE_TEMPLATE/bug_report.yml`) and attach `error.log` or the exported diagnostic report.
 - **Zero-Orphan Check (PowerShell):**
   ```powershell
   Get-Process -Name "fake-visual*","python*","ffmpeg*" -ErrorAction SilentlyContinue | Select-Object ProcessName, Id, Path

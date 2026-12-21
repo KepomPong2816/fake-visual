@@ -2,6 +2,7 @@ import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session, 
 import fs from 'node:fs';
 import path from 'node:path';
 import { autoUpdater } from 'electron-updater';
+import { ErrorLogger } from './errorLogger';
 import { PythonSidecarManager } from './pythonManager';
 import { SettingsStore } from './settingsStore';
 import {
@@ -17,6 +18,20 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let settingsStore: SettingsStore;
 let sidecarManager: PythonSidecarManager;
+let errorLogger: ErrorLogger | null = null;
+
+const SIDECAR_ERROR_RE = /\b(error|traceback|exception|fatal|fail_closed|failed)\b/i;
+
+process.on('uncaughtException', (err) => {
+  errorLogger?.log('fatal', 'main', err.message || 'Uncaught exception', err.stack);
+});
+process.on('unhandledRejection', (reason) => {
+  if (reason instanceof Error) {
+    errorLogger?.log('fatal', 'main', reason.message || 'Unhandled rejection', reason.stack);
+  } else {
+    errorLogger?.log('fatal', 'main', 'Unhandled rejection', String(reason));
+  }
+});
 
 let trayLabels = {
   showStudio: 'Show Studio',
@@ -100,9 +115,10 @@ function configureUpdater(): void {
   autoUpdater.on('update-downloaded', (info) =>
     sendUpdaterEvent({ state: 'downloaded', version: info.version }),
   );
-  autoUpdater.on('error', (err) =>
-    sendUpdaterEvent({ state: 'error', message: err.message }),
-  );
+  autoUpdater.on('error', (err) => {
+    errorLogger?.log('error', 'updater', err.message || 'Updater error', err.stack);
+    sendUpdaterEvent({ state: 'error', message: err.message });
+  });
 }
 
 function createMainWindow(): BrowserWindow {
@@ -172,8 +188,60 @@ function registerIpcHandlers(): void {
 
   // Sidecar lifecycle
   ipcMain.handle('sidecar:get-config', () => sidecarManager.getConfigSnapshot());
-  ipcMain.handle('sidecar:restart', () => sidecarManager.restart());
+  ipcMain.handle('sidecar:restart', async () => {
+    const snap = await sidecarManager.restart();
+    if (snap.token) errorLogger?.registerSecret(snap.token);
+    return snap;
+  });
   ipcMain.handle('sidecar:get-logs', () => sidecarManager.getLogs());
+
+  // Diagnostics & persistent error logs
+  ipcMain.on(
+    'diagnostics:report-renderer-error',
+    (_ev, payload: { source?: string; message: string; stack?: string; context?: string }) => {
+      if (!payload || typeof payload.message !== 'string') return;
+      const src = payload.source ? `[${payload.source}] ` : '';
+      const detailParts: string[] = [];
+      if (payload.stack) detailParts.push(payload.stack);
+      if (payload.context) detailParts.push(payload.context);
+      const entry = errorLogger?.log(
+        'error',
+        'renderer',
+        `${src}${payload.message}`,
+        detailParts.length > 0 ? detailParts.join('\n') : undefined,
+      );
+      if (entry) {
+        mainWindow?.webContents.send('sidecar:on-log', entry);
+      }
+    },
+  );
+  ipcMain.handle('diagnostics:open-logs-folder', async () => {
+    const dir = errorLogger?.getLogDir() ?? path.join(app.getPath('userData'), 'logs');
+    const errMsg = await shell.openPath(dir);
+    return { ok: errMsg === '', path: dir, error: errMsg || undefined };
+  });
+  ipcMain.handle('diagnostics:export-error-log', async () => {
+    const result = await dialog.showSaveDialog({
+      title: 'Save Error Log Report',
+      defaultPath: 'fake-visual-error-report.log',
+      filters: [{ name: 'Log File', extensions: ['log', 'txt'] }],
+    });
+    if (result.canceled || !result.filePath) return { canceled: true };
+    try {
+      errorLogger?.exportDiagnosticBundle(result.filePath, sidecarManager.getLogs(), {
+        AppVersion: app.getVersion(),
+        Platform: `${process.platform}-${process.arch}`,
+        Electron: process.versions.electron,
+        Node: process.versions.node,
+        SidecarStatus: sidecarManager.getConfigSnapshot().status,
+      });
+      return { canceled: false, filePath: result.filePath };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errorLogger?.log('error', 'main', 'Failed to export diagnostic log bundle', msg);
+      return { canceled: false, error: msg };
+    }
+  });
 
   // Settings persistence (alwaysMonitorOff enforced inside SettingsStore)
   ipcMain.handle('settings:load', () => settingsStore.loadSettings(osLocale));
@@ -214,6 +282,7 @@ function registerIpcHandlers(): void {
   // DPAPI Stream Key secrets (never returned to Renderer)
   ipcMain.handle('secrets:set-stream-key', (_ev, targetId: string, rawKey: string) => {
     sidecarManager.registerSecret(rawKey);
+    errorLogger?.registerSecret(rawKey);
     return settingsStore.setStreamKey(String(targetId), String(rawKey));
   });
   ipcMain.handle('secrets:has-stream-key', (_ev, targetId: string) => ({
@@ -227,6 +296,7 @@ function registerIpcHandlers(): void {
     'stream:start',
     async (_ev, payload: StreamStartRequestWithoutKey & { targetId: string }) => {
       const key = settingsStore.getDecryptedStreamKey(payload.targetId) ?? '';
+      if (key) errorLogger?.registerSecret(key);
       return sidecarManager.dispatchControlMessage(
         {
           type: 'stream_config',
@@ -374,14 +444,51 @@ if (!gotLock) {
       callback(permission === 'media' || permission === 'mediaKeySystem');
     });
 
+    errorLogger = new ErrorLogger(app.getPath('userData'));
+    errorLogger.logSessionHeader({
+      version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      electron: process.versions.electron,
+      node: process.versions.node,
+    });
+
+    app.on('render-process-gone', (_ev, _wc, details) => {
+      errorLogger?.log(
+        'fatal',
+        'renderer',
+        `Renderer process gone: ${details.reason} (exitCode=${details.exitCode})`,
+      );
+    });
+    app.on('child-process-gone', (_ev, details) => {
+      errorLogger?.log(
+        'error',
+        'main',
+        `Child process gone: ${details.type} / ${details.reason} (exitCode=${details.exitCode})`,
+      );
+    });
+
     settingsStore = new SettingsStore(app.getPath('userData'));
     sidecarManager = new PythonSidecarManager({
       isPackaged: app.isPackaged,
       projectRoot: PROJECT_ROOT,
       resourcesPath: process.resourcesPath,
       callbacks: {
-        onLog: (line) => mainWindow?.webContents.send('sidecar:on-log', line),
-        onStatus: (ev) => mainWindow?.webContents.send('sidecar:on-status', ev),
+        onLog: (line) => {
+          const isErr = SIDECAR_ERROR_RE.test(line);
+          errorLogger?.log(isErr ? 'error' : 'info', 'sidecar', line);
+          mainWindow?.webContents.send('sidecar:on-log', line);
+        },
+        onStatus: (ev) => {
+          if (ev.status === 'failed' || ev.status === 'restarting') {
+            errorLogger?.log(
+              ev.status === 'failed' ? 'error' : 'warn',
+              'sidecar',
+              `Sidecar status: ${ev.status} (attempt ${ev.attempt}/${ev.maxAttempts}) ${ev.message ?? ''}`.trim(),
+            );
+          }
+          mainWindow?.webContents.send('sidecar:on-status', ev);
+        },
       },
     });
 
@@ -389,7 +496,9 @@ if (!gotLock) {
     registerIpcHandlers();
     createTray();
     mainWindow = createMainWindow();
-    void sidecarManager.start();
+    void sidecarManager.start().then((snap) => {
+      if (snap.token) errorLogger?.registerSecret(snap.token);
+    });
   });
 
   app.on('before-quit', async (event) => {
