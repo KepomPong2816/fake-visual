@@ -266,7 +266,9 @@
     "copyLogs": "Salin Log",
     "restartSidecar": "Mulai Ulang Mesin",
     "empty": "Belum ada log mesin.",
-    "statusLabel": "Status Mesin"
+    "statusLabel": "Status Mesin",
+    "openLogsFolder": "Buka Folder Log",
+    "exportErrorLog": "Simpan Log Error"
   },
   "tray": {
     "showStudio": "Tampilkan Studio",

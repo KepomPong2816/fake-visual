@@ -266,7 +266,9 @@
     "copyLogs": "Copy Logs",
     "restartSidecar": "Restart Engine",
     "empty": "No engine logs yet.",
-    "statusLabel": "Engine Status"
+    "statusLabel": "Engine Status",
+    "openLogsFolder": "Open Logs Folder",
+    "exportErrorLog": "Save Error Log"
   },
   "tray": {
     "showStudio": "Show Studio",

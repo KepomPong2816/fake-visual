@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, RefreshCw, Terminal, X } from 'lucide-react';
+import { Check, Copy, Download, FolderOpen, RefreshCw, Terminal, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useStudio } from '../state/studioStore';
 import { getBridge } from '../services/bridge';
@@ -32,6 +32,22 @@ export function DiagnosticsDrawer() {
           </span>
         </div>
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void getBridge().openLogsFolder()}
+            className="flex items-center gap-1 rounded border border-[#1E2636] bg-[#171D2B] px-2 py-0.5 text-[11px] text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <FolderOpen className="h-3 w-3" />
+            {t('diagnostics.openLogsFolder')}
+          </button>
+          <button
+            type="button"
+            onClick={() => void getBridge().exportErrorLog()}
+            className="flex items-center gap-1 rounded border border-[#1E2636] bg-[#171D2B] px-2 py-0.5 text-[11px] text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <Download className="h-3 w-3" />
+            {t('diagnostics.exportErrorLog')}
+          </button>
           <button
             type="button"
             onClick={() => void handleCopy()}

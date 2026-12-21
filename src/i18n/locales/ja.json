@@ -266,7 +266,9 @@
     "copyLogs": "ログをコピー",
     "restartSidecar": "エンジン再起動",
     "empty": "ログはまだありません。",
-    "statusLabel": "エンジン状態"
+    "statusLabel": "エンジン状態",
+    "openLogsFolder": "ログフォルダを開く",
+    "exportErrorLog": "エラーログを保存"
   },
   "tray": {
     "showStudio": "スタジオを表示",

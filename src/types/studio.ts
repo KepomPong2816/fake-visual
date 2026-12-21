@@ -334,6 +334,14 @@ export interface FakeVisualAPI {
   getSidecarLogs(): Promise<string[]>;
   onSidecarLog(cb: (line: string) => void): () => void;
   onSidecarStatus(cb: (status: SidecarLifecycleEvent) => void): () => void;
+  reportRendererError(payload: {
+    source?: string;
+    message: string;
+    stack?: string;
+    context?: string;
+  }): void;
+  openLogsFolder(): Promise<{ ok: boolean; path: string; error?: string }>;
+  exportErrorLog(): Promise<{ canceled: boolean; filePath?: string; error?: string }>;
   loadSettings(): Promise<StudioSettings>;
   saveSettings(partial: Partial<StudioSettings>): Promise<StudioSettings>;
   resetSettings(opts?: { deleteCustomVoicePresets?: boolean }): Promise<StudioSettings>;

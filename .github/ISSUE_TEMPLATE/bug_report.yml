@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a bug, crash, or audio/camera issue in Fake Visual Studio
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please attach your redacted `error.log` or exported diagnostic report so we can diagnose it quickly.
+
+  - type: input
+    id: version
+    attributes:
+      label: App Version
+      placeholder: e.g. v1.0.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Windows Architecture
+      options:
+        - Windows 10/11 x64
+        - Windows 11 ARM64
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Fake Visual Studio
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs Actual Behavior
+      placeholder: Describe what you expected to happen and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Log (`error.log` / Diagnostic Report)
+      description: |
+        Open **Diagnostics Drawer → Open Logs Folder** (`%APPDATA%\Fake Visual Studio\logs\error.log`) or click **Save Error Log**, then drag-and-drop the file or paste the relevant snippet below. Tokens and RTMP stream keys are automatically redacted.
+      render: text
