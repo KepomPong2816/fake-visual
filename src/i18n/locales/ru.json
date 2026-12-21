@@ -24,7 +24,8 @@
     "browse": "Обзор",
     "apply": "Применить",
     "clear": "Очистить",
-    "dismiss": "Скрыть"
+    "dismiss": "Скрыть",
+    "checking": "Проверка…"
   },
   "scenes": {
     "studioMode": "Режим студии",

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, AlertCircle, X } from 'lucide-react';
+import { CheckCircle2, ExternalLink, AlertCircle, Loader2, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useStudio } from '../state/studioStore';
 import { getBridge } from '../services/bridge';
@@ -13,6 +13,8 @@ export function OnboardingChecklistModal() {
     audioOnlyMode,
     audioInputs,
     drivers,
+    webcamsProbing,
+    devicesProbing,
     settings,
     updateSettings,
     deviceProfile,
@@ -42,21 +44,25 @@ export function OnboardingChecklistModal() {
   const rows = [
     {
       label: t('onboarding.webcamLabel'),
+      checking: webcamsProbing,
       ok: webcams.length > 0 && !audioOnlyMode,
       driver: null as null | 'vbcable' | 'obs',
     },
     {
       label: t('onboarding.micLabel'),
+      checking: devicesProbing,
       ok: audioInputs.length > 0,
       driver: null,
     },
     {
       label: t('onboarding.vbCableLabel'),
+      checking: devicesProbing,
       ok: drivers.vbCable,
       driver: 'vbcable' as const,
     },
     {
       label: t('onboarding.vcamLabel'),
+      checking: devicesProbing,
       ok: drivers.obsVirtualCam || drivers.unityCapture || drivers.virtualCam,
       driver: 'obs' as const,
     },
@@ -137,7 +143,9 @@ export function OnboardingChecklistModal() {
               className="flex items-center justify-between gap-2 rounded-xl border border-[#1E2636] bg-[#121722] px-3 py-2.5 text-xs"
             >
               <div className="flex items-center gap-2.5">
-                {row.ok ? (
+                {row.checking ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                ) : row.ok ? (
                   <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                 ) : (
                   <AlertCircle className="h-4 w-4 text-amber-400" />
@@ -145,10 +153,22 @@ export function OnboardingChecklistModal() {
                 <span className="text-slate-200">{row.label}</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className={`text-[11px] font-medium ${row.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
-                  {row.ok ? t('common.ready') : t('common.missing')}
+                <span
+                  className={`text-[11px] font-medium ${
+                    row.checking
+                      ? 'text-indigo-300'
+                      : row.ok
+                        ? 'text-emerald-400'
+                        : 'text-amber-400'
+                  }`}
+                >
+                  {row.checking
+                    ? t('common.checking')
+                    : row.ok
+                      ? t('common.ready')
+                      : t('common.missing')}
                 </span>
-                {!row.ok && row.driver && (
+                {!row.checking && !row.ok && row.driver && (
                   <button
                     type="button"
                     onClick={() => void bridge.openDriverUrl(row.driver!)}

@@ -24,7 +24,8 @@
     "browse": "Procurar",
     "apply": "Aplicar",
     "clear": "Limpar",
-    "dismiss": "Dispensar"
+    "dismiss": "Dispensar",
+    "checking": "Verificando…"
   },
   "scenes": {
     "studioMode": "Modo Estúdio",
