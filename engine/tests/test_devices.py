@@ -118,4 +118,27 @@ def test_clean_bluetooth_names_and_filter_ghost_entries():
     )
     ins, outs = list_audio_devices(sd_module=fake_sd)
     assert len(outs) == 0
+    assert len(ins) == 1
     assert ins[0]["name"] == "Headset (EarFun Wave Pro Hands-Free)"
+
+
+def test_list_audio_devices_survives_none_fields():
+    fake_sd = SimpleNamespace(
+        query_devices=lambda: [
+            {"name": None, "hostapi": None, "max_input_channels": 1, "max_output_channels": 0},
+            {
+                "name": "Valid Mic",
+                "hostapi": 0,
+                "max_input_channels": 1,
+                "max_output_channels": 0,
+                "default_samplerate": None,
+            },
+        ],
+        query_hostapis=lambda: [{"name": "Windows WASAPI"}],
+        default=SimpleNamespace(device=(1, -1)),
+    )
+    ins, outs = list_audio_devices(sd_module=fake_sd)
+    assert len(ins) == 1
+    assert ins[0]["name"] == "Valid Mic"
+    assert ins[0]["defaultSampleRate"] == 48000.0
+    assert outs == []

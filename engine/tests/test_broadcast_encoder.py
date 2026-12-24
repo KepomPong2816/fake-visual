@@ -103,3 +103,192 @@ def test_broadcast_encoder_starts_without_blocking_and_resolves_hw_probe():
         probed = enc._ensure_encoders_probed(timeout=10.0)
         assert "libx264" in probed
         assert all(e in ("h264_nvenc", "h264_amf", "h264_qsv", "libx264") for e in probed)
+
+
+def test_ring_buffer_concurrent_spsc_no_drift():
+    import threading
+    from engine.audio_pipeline import AudioRingBuffer
+
+    rb = AudioRingBuffer(1024)
+    total = 50000
+    chunk = 128
+    errors: list[Exception] = []
+    produced: list[float] = []
+    consumed: list[float] = []
+
+    def producer() -> None:
+        try:
+            sent = 0
+            while sent < total:
+                n = min(chunk, total - sent)
+                data = np.arange(sent, sent + n, dtype=np.float32)
+                w = rb.write(data)
+                if w > 0:
+                    produced.extend(data[:w].tolist())
+                    sent += w
+                else:
+                    time.sleep(0.0001)
+        except Exception as exc:
+            errors.append(exc)
+
+    def consumer() -> None:
+        try:
+            got = 0
+            dst = np.zeros(chunk, dtype=np.float32)
+            while got < total:
+                r = rb.read_into(dst)
+                if r > 0:
+                    consumed.extend(dst[:r].tolist())
+                    got += r
+                else:
+                    time.sleep(0.0001)
+        except Exception as exc:
+            errors.append(exc)
+
+    tp = threading.Thread(target=producer)
+    tc = threading.Thread(target=consumer)
+    tp.start()
+    tc.start()
+    tp.join(timeout=10.0)
+    tc.join(timeout=10.0)
+    assert not errors, f"SPSC race errors: {errors}"
+    assert len(consumed) == total
+    assert consumed == produced
+    assert rb.available_read() == 0
+
+
+def test_audio_pipeline_concurrent_config_swap_safe():
+    import threading
+    from engine.protocol import AudioConfig
+
+    pipe = AudioPipeline()
+    errors: list[Exception] = []
+    stop = threading.Event()
+    block = np.ones(256, dtype=np.float32) * 0.1
+
+    def worker() -> None:
+        try:
+            while not stop.is_set():
+                pipe.process_offline_block(block)
+        except Exception as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=worker)
+    t.start()
+    try:
+        for i in range(40):
+            if i % 2 == 0:
+                pipe.apply_config(AudioConfig(preset="onnx_custom", onnx_model_path=None, block_size=256))
+            else:
+                pipe.apply_config(AudioConfig(preset="bypass", block_size=256))
+    finally:
+        stop.set()
+        t.join(timeout=5.0)
+    assert not errors, f"Concurrent apply_config errors: {errors}"
+
+
+def test_record_and_stream_even_dim_sanitization():
+    rec = RecordConfig.from_dict({"action": "start", "width": 1281, "height": 721})
+    assert rec.width == 1280 and rec.height == 720
+    rec_hi = RecordConfig.from_dict({"action": "start", "width": 99999, "height": 1})
+    assert rec_hi.width == 3840 and rec_hi.height == 120
+    st = StreamConfig.from_dict({"action": "start", "width": "bad", "height": 719})
+    assert st.width == 1280 and st.height == 718
+
+
+def test_ffmpeg_session_drops_mismatched_and_backpressured_video():
+    import queue
+    from engine.broadcast_encoder import _FfmpegSession
+
+    class _FakeProc:
+        stdin = None
+        stderr = None
+
+        def poll(self):
+            return None
+
+    sess = object.__new__(_FfmpegSession)
+    sess.audio_only = False
+    sess.width = 4
+    sess.height = 2
+    sess.expected_frame_bytes = 4 * 2 * 4
+    sess.dropped_frames = 0
+    sess.proc = _FakeProc()  # type: ignore[assignment]
+    sess._stop_event = __import__("threading").Event()
+    sess._video_queue = queue.Queue(maxsize=2)
+
+    # Wrong dimensions / length must drop immediately
+    sess.write_video(2, 2, bytes(2 * 2 * 4))
+    assert sess.dropped_frames == 1
+    sess.write_video(4, 2, bytes(10))
+    assert sess.dropped_frames == 2
+
+    # Backpressure: queue size 2 accepts 2 valid frames, 3rd drops non-blocking
+    good = bytes(4 * 2 * 4)
+    sess.write_video(4, 2, good)
+    sess.write_video(4, 2, good)
+    sess.write_video(4, 2, good)
+    assert sess.dropped_frames == 3
+    assert sess._video_queue.qsize() == 2
+
+
+def test_redact_userinfo_and_query_secrets_and_clear_last_stream_key():
+    url = "rtmps://user123:pass456@ingest.example/live/stream_tail_99?key=queryTok99&token=abc12345"
+    safe = redact_secrets(url, ("stream_tail_99",))
+    assert "user123:pass456" not in safe
+    assert "stream_tail_99" not in safe
+    assert "queryTok99" not in safe
+    assert "abc12345" not in safe
+    assert "rtmps://***REDACTED***@" in safe
+    assert "?key=***REDACTED***" in safe
+    assert "&token=***REDACTED***" in safe
+
+    errors: list[dict] = []
+    enc = BroadcastEncoder(on_error=errors.append)
+    enc._last_stream_key = "should_be_cleared"
+    enc.configure_streaming(StreamConfig(action="start", rtmp_url="http://evil.example/leak"))
+    assert any(e["code"] == "RTMP_CONNECT_FAILED" for e in errors)
+    enc.configure_streaming(StreamConfig(action="stop"))
+    assert enc._last_stream_key == ""
+
+
+def test_vcam_paired_profile_validation_and_monitor_disconnect_isolation():
+    from engine.protocol import VirtualCamConfig
+
+    mixed = VirtualCamConfig.from_dict({"enabled": True, "width": 1920, "height": 480})
+    assert (mixed.width, mixed.height) == (1280, 720)
+    valid = VirtualCamConfig.from_dict({"enabled": True, "width": 854, "height": 480})
+    assert (valid.width, valid.height) == (854, 480)
+
+    class _BadStatus:
+        input_overflow = False
+        input_underflow = False
+        output_overflow = False
+        output_underflow = False
+        priming_output = False
+
+        def __bool__(self):
+            return True
+
+        def __str__(self):
+            return "FATAL_MONITOR_ERROR"
+
+    pipe = AudioPipeline()
+    outdata = np.zeros((256, 1), dtype=np.float32)
+    pipe._monitor_callback(outdata, 256, None, _BadStatus())
+    assert pipe.monitor_lost is True
+    assert pipe.stream_lost is False  # Virtual mic & recording must stay alive!
+
+    # Benign priming_output must not disconnect input or output
+    class _PrimingStatus:
+        input_overflow = False
+        input_underflow = False
+        output_overflow = False
+        output_underflow = False
+        priming_output = True
+
+        def __bool__(self):
+            return True
+
+    pipe._output_callback(outdata, 256, None, _PrimingStatus())
+    assert pipe.stream_lost is False

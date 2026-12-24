@@ -49,8 +49,9 @@ def run_self_test() -> int:
     ffmpeg_path = find_ffmpeg_binary()
     encoders = probe_video_encoders(ffmpeg_path) if ffmpeg_path else []
 
+    is_ok = bool(sd_ok and len(providers) > 0)
     report = {
-        "ok": True,
+        "ok": is_ok,
         "python": platform.python_version(),
         "providers": providers,
         "sounddevice": {
@@ -66,24 +67,32 @@ def run_self_test() -> int:
         },
     }
     print(json.dumps(report), flush=True)
-    return 0
+    return 0 if is_ok else 1
 
 
 def _is_parent_alive(parent_pid: int) -> bool:
     if parent_pid <= 0:
         return True
     if sys.platform == "win32":
+        from ctypes import wintypes
+
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         SYNCHRONIZE = 0x00100000
         STILL_ACTIVE = 259
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         handle = kernel32.OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, int(parent_pid)
         )
-        if not handle:
+        if not handle or handle in (-1, ctypes.c_void_p(-1).value):
             return False
         try:
-            exit_code = ctypes.c_ulong(0)
+            exit_code = wintypes.DWORD(0)
             ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
             if not ok:
                 return False
@@ -136,9 +145,10 @@ async def _serve(args: argparse.Namespace) -> int:
         audio_tee=encoder.feed_audio,
     )
 
+    session_token = args.token or os.environ.pop("FAKE_VISUAL_SESSION_TOKEN", "")
     server = SidecarServer(
         port=args.port,
-        token=args.token,
+        token=session_token,
         audio_pipeline=audio,
         virtual_cam=vcam,
         broadcast_encoder=encoder,

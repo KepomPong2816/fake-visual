@@ -77,6 +77,7 @@ class OnnxVoiceEngine:
         self.input_layout: str = "[1,T]"
         self.pitch_input_name: str | None = None
         self.pitch_input_is_int: bool = False
+        self.pitch_input_dtype: Any = np.float32
         self.pitch_input_rank: int = 1
         self.pitch_mode: str = "semitones"
         self.normalize: bool = False
@@ -258,14 +259,25 @@ class OnnxVoiceEngine:
                 f"Input tensor {audio_in.name!r} ({audio_in.type}, {audio_in.shape}) is not float32 [1,T]/[1,1,T].",
             )
         self.input_audio_name = audio_in.name
-        if "input_layout" not in manifest and inferred_layout:
+        if "input_layout" in manifest:
+            if inferred_layout and self.input_layout != inferred_layout:
+                return self._fail(
+                    "MANIFEST_MISMATCH",
+                    f"Manifest input_layout {self.input_layout!r} does not match model layout {inferred_layout!r}",
+                )
+        elif inferred_layout:
             self.input_layout = inferred_layout
 
-        # Infer fixed block size from last tensor dimension when not set in manifest
-        if self.block_size is None:
-            last_dim = audio_in.shape[-1] if audio_in.shape else None
-            if isinstance(last_dim, int) and 128 <= last_dim <= 16384:
+        # Infer/validate fixed block size against static last tensor dimension
+        last_dim = audio_in.shape[-1] if audio_in.shape else None
+        if isinstance(last_dim, int) and 128 <= last_dim <= 16384:
+            if self.block_size is None:
                 self.block_size = last_dim
+            elif "block_size" in manifest and self.block_size != last_dim:
+                return self._fail(
+                    "MANIFEST_MISMATCH",
+                    f"Manifest block_size {self.block_size} does not match static model dimension {last_dim}",
+                )
 
         # Resolve / validate audio output tensor
         audio_out = outputs_by_name.get(self.output_audio_name) if self.output_audio_name else None
@@ -288,8 +300,19 @@ class OnnxVoiceEngine:
             )
         self.output_audio_name = audio_out.name
 
-        # Auto-match optional pitch input
+        # Auto-match / validate optional pitch input
         pitch_in = inputs_by_name.get(self.pitch_input_name) if self.pitch_input_name else None
+        if "pitch_input_name" in manifest and manifest["pitch_input_name"] is not None:
+            if pitch_in is None or pitch_in.name == self.input_audio_name:
+                return self._fail(
+                    "MANIFEST_MISMATCH",
+                    f"Manifest pitch_input_name {manifest['pitch_input_name']!r} conflicts with audio input.",
+                )
+            if not _is_scalar_or_1d_shape(list(pitch_in.shape)):
+                return self._fail(
+                    "MANIFEST_MISMATCH",
+                    f"Manifest pitch_input_name {pitch_in.name!r} must be scalar or 1D, got {pitch_in.shape}",
+                )
         if pitch_in is None:
             for cand in inputs:
                 if cand.name == self.input_audio_name:
@@ -301,7 +324,14 @@ class OnnxVoiceEngine:
                     break
         if pitch_in is not None:
             self.pitch_input_name = pitch_in.name
-            self.pitch_input_is_int = "int" in str(pitch_in.type).lower()
+            t_lower = str(pitch_in.type).lower()
+            self.pitch_input_is_int = "int" in t_lower
+            if "int32" in t_lower:
+                self.pitch_input_dtype = np.int32
+            elif "int" in t_lower:
+                self.pitch_input_dtype = np.int64
+            else:
+                self.pitch_input_dtype = np.float32
             self.pitch_input_rank = len(list(pitch_in.shape))
 
         self.fail_closed = False
@@ -309,7 +339,9 @@ class OnnxVoiceEngine:
         return self.get_status(), None
 
     def _run_chunk(self, chunk: np.ndarray, pitch_semitones: float) -> np.ndarray:
-        assert self.session is not None and self.input_audio_name and self.output_audio_name
+        if self.session is None or not self.input_audio_name or not self.output_audio_name:
+            self.fail_closed = True
+            raise RuntimeError("ONNX session is not initialized.")
 
         # Optional resampling into model sample rate
         if self.model_sample_rate != self.pipeline_sample_rate:
@@ -319,6 +351,15 @@ class OnnxVoiceEngine:
             model_in = resample_poly(chunk, up, down).astype(np.float32, copy=False)
         else:
             model_in = chunk.astype(np.float32, copy=False)
+
+        # Normalize fixed block_size length after resampling (fixes 44100 Hz 1025 != 1024 mismatch)
+        if self.block_size is not None and model_in.shape[0] != self.block_size:
+            if model_in.shape[0] > self.block_size:
+                model_in = model_in[: self.block_size]
+            else:
+                padded_in = np.zeros(self.block_size, dtype=np.float32)
+                padded_in[: model_in.shape[0]] = model_in
+                model_in = padded_in
 
         if self.input_layout == "[1,1,T]":
             feed_audio = model_in.reshape(1, 1, -1)
@@ -333,7 +374,7 @@ class OnnxVoiceEngine:
                 if self.pitch_mode == "ratio"
                 else float(pitch_semitones)
             )
-            dtype = np.int64 if self.pitch_input_is_int else np.float32
+            dtype = self.pitch_input_dtype
             if self.pitch_input_rank == 0:
                 feed[self.pitch_input_name] = np.array(val, dtype=dtype)
             else:

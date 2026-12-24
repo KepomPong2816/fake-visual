@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX Fail-Closed: Virtual mic muted to protect raw voice.",
     "onnxFailClosedBadge": "Fail-Closed (Muted)",
     "softMuteActive": "Soft Mute active — input VU remains live.",
-    "sidecarOfflineHint": "Audio sidecar connects in Milestone 2B/2C. Controls preview settings."
+    "sidecarOfflineHint": "Audio engine is offline. Restart the engine from Diagnostics to apply voice processing."
   },
   "avatar": {
     "loadVrm": "Load .vrm Avatar",

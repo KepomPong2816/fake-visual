@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useCallback, useRef } from 'react';
 import { Shield, X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { useI18n } from '../i18n';
 import { useStudio } from '../state/studioStore';
 
@@ -17,26 +18,27 @@ const THIRD_PARTY_ITEMS = [
 export function AboutLicensesModal() {
   const { t } = useI18n();
   const { aboutModalOpen, setAboutModalOpen } = useStudio();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setAboutModalOpen(false), [setAboutModalOpen]);
 
-  useEffect(() => {
-    if (!aboutModalOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAboutModalOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [aboutModalOpen, setAboutModalOpen]);
+  useModalA11y(aboutModalOpen, dialogRef, close);
 
   if (!aboutModalOpen) return null;
 
   return (
     <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t('about.title')}
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl"
+      >
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-2.5">
             <img src="./icon.png" alt="" className="h-8 w-8 rounded-lg object-contain" />

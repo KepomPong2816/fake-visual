@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX Gagal-Aman: Mikrofon virtual dibisukan agar suara asli tidak bocor.",
     "onnxFailClosedBadge": "Gagal-Aman (Bisu)",
     "softMuteActive": "Bisu Halus aktif — meter input tetap menyala.",
-    "sidecarOfflineHint": "Mesin audio terhubung pada Milestone 2B/2C. Kontrol bersifat pratinjau."
+    "sidecarOfflineHint": "Mesin audio sedang offline. Restart mesin dari panel Diagnostik untuk mengaktifkan pemrosesan suara."
   },
   "avatar": {
     "loadVrm": "Muat Avatar .vrm",

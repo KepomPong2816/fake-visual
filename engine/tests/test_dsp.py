@@ -119,3 +119,34 @@ def test_soft_mute_ramps_smoothly_and_keeps_input_vu_live():
     unmute_ramp = dsp.apply_soft_mute(raw)
     assert unmute_ramp[0] == pytest.approx(0.0, abs=1e-5)
     assert unmute_ramp[-1] > 0.45
+
+
+def test_dsp_recovers_from_nan_inf_and_wraps_sum_phase_float64():
+    dsp = DspProcessor(SAMPLE_RATE, 256)
+    cfg = AudioConfig.from_dict(
+        {
+            "preset": "deep_male",
+            "pitchSemitones": 5.0,
+            "formantShift": 0.1,
+            "voiceCleanup": True,
+            "noiseGateDb": -70.0,
+        }
+    )
+
+    poison = _sine(440.0, 256)
+    poison[10] = float("nan")
+    poison[20] = float("inf")
+    out_p = dsp.process_block(poison, cfg)
+    assert np.all(np.isfinite(out_p))
+
+    clean = _sine(440.0, 256, amp=0.5)
+    for _ in range(20):
+        out = dsp.process_block(clean, cfg)
+        assert np.all(np.isfinite(out))
+    assert float(np.max(np.abs(out))) > 0.05
+
+    # Verify float64 wrapped phase accumulator stays bounded in [-pi, pi]
+    assert dsp._sum_phase.dtype == np.float64
+    for _ in range(1000):
+        dsp.process_block(clean, cfg)
+    assert np.all(np.abs(dsp._sum_phase) <= math.pi + 1e-6)

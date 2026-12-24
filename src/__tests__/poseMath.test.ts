@@ -5,6 +5,7 @@ import {
   MAX_ROLL_RAD,
   MAX_YAW_RAD,
   applyCalibrationAndMirror,
+  clamp,
   damp,
   mapAudioDbToVisemes,
   mapBlendshapesToExpressions,
@@ -105,5 +106,24 @@ describe('poseMath', () => {
     const loud = mapAudioDbToVisemes(-12, 0.1);
     expect(loud.aa).toBeCloseTo(0.85, 4);
     expect(loud.oh).toBeCloseTo(0.35, 4);
+  });
+
+  it('sanitizes NaN in clamp/damp and decomposes scaled affine matrices (BUG-40)', () => {
+    expect(clamp(Number.NaN, -1, 1)).toBe(0);
+    expect(clamp(Number.NaN, 0, 1)).toBe(0);
+    expect(Number.isFinite(damp(Number.NaN, 0.5, 10, 0.016))).toBe(true);
+    expect(damp(0.2, Number.NaN, 10, 0.016)).toBeLessThan(0.2);
+
+    const euler = new THREE.Euler(0.25, -0.35, 0.15, 'YXZ');
+    const q = new THREE.Quaternion().setFromEuler(euler);
+    const scaled = new THREE.Matrix4().compose(
+      new THREE.Vector3(1, 2, 3),
+      q,
+      new THREE.Vector3(2.5, 2.5, 2.5),
+    );
+    const pose = matrix4ToHeadPose(scaled.elements);
+    expect(pose.pitch).toBeCloseTo(0.25, 4);
+    expect(pose.yaw).toBeCloseTo(-0.35, 4);
+    expect(pose.roll).toBeCloseTo(0.15, 4);
   });
 });

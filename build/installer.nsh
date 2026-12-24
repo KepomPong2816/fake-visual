@@ -12,6 +12,7 @@ Var ChkOBS
 Var ChkVBCable
 Var WasCancelled
 Var IsOnWelcomePage
+Var IsOnDriversPage
 Var IsOnFinishPage
 Var IsOnCancelledPage
 Var CancelledDialog
@@ -25,6 +26,7 @@ Var CancelledTitleFont
   StrCpy $DriversDialog "0"
   StrCpy $WasCancelled "0"
   StrCpy $IsOnWelcomePage "0"
+  StrCpy $IsOnDriversPage "0"
   StrCpy $IsOnFinishPage "0"
   StrCpy $IsOnCancelledPage "0"
 !macroend
@@ -43,11 +45,9 @@ Var CancelledTitleFont
       StrCpy $WasCancelled "1"
       FindWindow $1 "#32770" "" $HWNDPARENT
 
+      ; Check standard built-in dialog control IDs first to prevent stale HWND collisions
       ${If} $IsOnWelcomePage == "1"
         StrCpy $0 6
-      ${ElseIf} $DriversDialog != "0"
-      ${AndIf} $1 == $DriversDialog
-        StrCpy $0 3
       ${Else}
         GetDlgItem $2 $1 1004
         ${If} $2 != 0
@@ -60,6 +60,8 @@ Var CancelledTitleFont
             GetDlgItem $2 $1 1000
             ${If} $2 != 0
               StrCpy $0 5
+            ${ElseIf} $IsOnDriversPage == "1"
+              StrCpy $0 3
             ${Else}
               StrCpy $0 6
             ${EndIf}
@@ -67,6 +69,8 @@ Var CancelledTitleFont
         ${EndIf}
       ${EndIf}
 
+      StrCpy $IsOnDriversPage "0"
+      StrCpy $DriversDialog "0"
       SendMessage $HWNDPARENT 0x0408 $0 0
       Abort
   FunctionEnd
@@ -81,6 +85,8 @@ Var CancelledTitleFont
 
   Function WelcomePageShow
     StrCpy $IsOnWelcomePage "1"
+    StrCpy $IsOnDriversPage "0"
+    StrCpy $DriversDialog "0"
   FunctionEnd
 
   Function WelcomePageLeave
@@ -101,15 +107,17 @@ Var CancelledTitleFont
       Abort
     ${EndIf}
 
+    StrCpy $IsOnDriversPage "1"
     !insertmacro MUI_HEADER_TEXT "Optional Virtual Drivers" "Choose optional third-party drivers for Virtual Camera and Virtual Mic."
 
     nsDialogs::Create 1018
     Pop $DriversDialog
     ${If} $DriversDialog == error
+      StrCpy $IsOnDriversPage "0"
       Abort
     ${EndIf}
 
-    ${NSD_CreateLabel} 0 0 100% 28u "Both tools below are optional and are NOT bundled with Fake Visual Studio. If selected, their official installers will be downloaded and launched during setup before installation finishes."
+    ${NSD_CreateLabel} 0 0 100% 28u "Both tools below are optional and are NOT bundled with Fake Visual Studio. If selected, their official installers will be downloaded and launched during setup (note: VB-Cable kernel driver requires Windows x64)."
     Pop $0
 
     ${NSD_CreateCheckbox} 8u 38u 95% 16u "Install OBS Studio (provides OBS Virtual Camera for Discord / Zoom)"
@@ -118,7 +126,7 @@ Var CancelledTitleFont
       ${NSD_Check} $ChkOBS
     ${EndIf}
 
-    ${NSD_CreateCheckbox} 8u 60u 95% 16u "Install VB-Audio Virtual Cable (provides Virtual Mic for Discord / Zoom)"
+    ${NSD_CreateCheckbox} 8u 60u 95% 16u "Install VB-Audio Virtual Cable (provides Virtual Mic for Discord / Zoom; x64)"
     Pop $ChkVBCable
     ${If} $InstallVBCable == ${BST_CHECKED}
       ${NSD_Check} $ChkVBCable
@@ -133,6 +141,8 @@ Var CancelledTitleFont
   Function DriversPageLeave
     ${NSD_GetState} $ChkOBS $InstallOBS
     ${NSD_GetState} $ChkVBCable $InstallVBCable
+    StrCpy $IsOnDriversPage "0"
+    StrCpy $DriversDialog "0"
   FunctionEnd
 !macroend
 
@@ -188,6 +198,8 @@ Var CancelledTitleFont
 
   Function FinishPageShow
     StrCpy $IsOnFinishPage "1"
+    StrCpy $IsOnDriversPage "0"
+    StrCpy $DriversDialog "0"
   FunctionEnd
 
   !define MUI_PAGE_CUSTOMFUNCTION_PRE FinishPagePre
@@ -232,21 +244,27 @@ Var CancelledTitleFont
   FunctionEnd
 
   Function CancelledPageLeave
+    ; Consistently report non-zero exit code when user clicks Close on cancelled page (BUG-53)
+    SetErrorLevel 1
   FunctionEnd
 !macroend
 
 !else
 
 !macro customUnInstall
-  ${IfNot} ${isUpdated}
-    nsExec::Exec 'taskkill /IM fake-visual-engine.exe /T /F'
-    Pop $0
+  ; Always stop sidecar before removing files, including during --updated upgrades (BUG-54)
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /IM fake-visual-engine.exe /T /F'
+  Pop $0
 
+  ${IfNot} ${isUpdated}
     SetShellVarContext current
     RMDir /r "$APPDATA\Fake Visual Studio"
     RMDir /r "$APPDATA\fake-visual-studio"
+    RMDir /r "$APPDATA\fake-visual"
     RMDir /r "$LOCALAPPDATA\Fake Visual Studio"
     RMDir /r "$LOCALAPPDATA\fake-visual-studio"
+    RMDir /r "$LOCALAPPDATA\fake-visual"
+    RMDir /r "$LOCALAPPDATA\fake-visual-updater"
     RMDir /r "$LOCALAPPDATA\fake-visual-studio-updater"
     RMDir /r "$LOCALAPPDATA\Programs\Fake Visual Studio"
     RMDir /r "$LOCALAPPDATA\Programs\fake-visual-studio"
@@ -260,6 +278,7 @@ Var CancelledTitleFont
       SetShellVarContext all
       RMDir /r "$APPDATA\Fake Visual Studio"
       RMDir /r "$APPDATA\fake-visual-studio"
+      RMDir /r "$APPDATA\fake-visual"
     ${EndIf}
   ${EndIf}
 !macroend

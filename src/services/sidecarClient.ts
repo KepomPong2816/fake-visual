@@ -114,6 +114,12 @@ export class SidecarClient {
   private ws: WebSocketLike | null = null;
   private authenticated = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastPort = 0;
+  private lastToken = '';
+  private intentionalClose = false;
+  private reconnectAttempts = 0;
+  private static readonly RECONNECT_BACKOFF_MS = [500, 1000, 2000, 3000, 5000];
   private callbacks: SidecarClientCallbacks;
   private WebSocketCtor: WebSocketConstructor;
   public localDroppedFrames = 0;
@@ -132,6 +138,14 @@ export class SidecarClient {
 
   connect(port: number, token: string): void {
     this.disconnect();
+    this.intentionalClose = false;
+    this.lastPort = port;
+    this.lastToken = token;
+    this.reconnectAttempts = 0;
+    this._openSocket(port, token);
+  }
+
+  private _openSocket(port: number, token: string): void {
     const url = `ws://127.0.0.1:${port}`;
     const ws = new this.WebSocketCtor(url);
     ws.binaryType = 'arraybuffer';
@@ -154,6 +168,7 @@ export class SidecarClient {
       switch (msg.type) {
         case 'auth_ok':
           this.authenticated = true;
+          this.reconnectAttempts = 0;
           this._startHeartbeat();
           this.callbacks.onAuthOk?.({
             providers: Array.isArray(msg.providers) ? (msg.providers as string[]) : [],
@@ -193,6 +208,21 @@ export class SidecarClient {
       this.authenticated = false;
       if (this.ws === ws) this.ws = null;
       this.callbacks.onClose?.(ev.code);
+      if (
+        !this.intentionalClose &&
+        ev.code !== 4001 &&
+        this.reconnectAttempts < SidecarClient.RECONNECT_BACKOFF_MS.length &&
+        this.lastPort > 0 &&
+        this.lastToken
+      ) {
+        const delay = SidecarClient.RECONNECT_BACKOFF_MS[this.reconnectAttempts++];
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          if (!this.intentionalClose && !this.ws) {
+            this._openSocket(this.lastPort, this.lastToken);
+          }
+        }, delay);
+      }
     };
 
     ws.onerror = () => {
@@ -201,6 +231,11 @@ export class SidecarClient {
   }
 
   disconnect(): void {
+    this.intentionalClose = true;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this._stopHeartbeat();
     this.authenticated = false;
     const ws = this.ws;

@@ -61,4 +61,23 @@ describe('studio hotkeys', () => {
     expect(handleStudioKeydown(dispatch('r', document.body, { ctrlKey: true }), h)).toBe(false);
     expect(h.onCalibrateAndReset).not.toHaveBeenCalled();
   });
+
+  it('allows hotkeys on range/checkbox/color inputs and blocks during IME composition (BUG-37)', () => {
+    const h = makeHandlers();
+    const range = document.createElement('input');
+    range.type = 'range';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    const color = document.createElement('input');
+    color.type = 'color';
+
+    for (const el of [range, checkbox, color]) {
+      expect(isEditableTarget(el)).toBe(false);
+      expect(handleStudioKeydown(dispatch('m', el), h)).toBe(true);
+    }
+    expect(h.onToggleMute).toHaveBeenCalledTimes(3);
+
+    expect(handleStudioKeydown(dispatch('g', document.body, { isComposing: true }), h)).toBe(false);
+    expect(h.onToggleChromaKey).not.toHaveBeenCalled();
+  });
 });

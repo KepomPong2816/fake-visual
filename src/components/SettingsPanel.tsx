@@ -43,21 +43,33 @@ export function SettingsPanel() {
   const bridge = getBridge();
 
   const handleExport = async () => {
-    const res = await bridge.exportSettings();
-    if (!res.canceled) pushToast('success', t('devices.exportedToast'));
+    try {
+      const res = await bridge.exportSettings();
+      if (res.error) {
+        pushToast('error', res.error);
+      } else if (!res.canceled) {
+        pushToast('success', t('devices.exportedToast'));
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleImport = async () => {
-    const res = await bridge.importSettings();
-    if (res.canceled) return;
-    if (res.settings) {
-      updateSettings(() => ({
-        ...res.settings!,
-        audio: { ...res.settings!.audio, monitorEnabled: false },
-      }));
-      pushToast('success', t('devices.importedToast'));
-    } else if (res.error) {
-      pushToast('error', res.error);
+    try {
+      const res = await bridge.importSettings();
+      if (res.canceled) return;
+      if (res.settings) {
+        updateSettings(() => ({
+          ...res.settings!,
+          audio: { ...res.settings!.audio, monitorEnabled: false },
+        }));
+        pushToast('success', t('devices.importedToast'));
+      } else if (res.error) {
+        pushToast('error', res.error);
+      }
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
     }
   };
 

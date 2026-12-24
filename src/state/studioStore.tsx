@@ -93,6 +93,8 @@ export interface StudioContextValue {
   webcams: MediaDeviceInfo[];
   selectedWebcamId: string | null;
   setSelectedWebcamId: (id: string | null) => void;
+  webcamReconnectSeq: number;
+  reportWebcamDisconnected: (reason?: string) => void;
   audioOnlyMode: boolean;
   setAudioOnlyMode: (v: boolean, reason?: string) => void;
   webcamError: string | null;
@@ -194,6 +196,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [audioOutputs, setAudioOutputs] = useState<AudioDeviceInfo[]>([]);
   const [webcams, setWebcams] = useState<MediaDeviceInfo[]>([]);
   const [selectedWebcamId, setSelectedWebcamId] = useState<string | null>(null);
+  const [webcamReconnectSeq, setWebcamReconnectSeq] = useState(0);
   const [audioOnlyMode, setAudioOnlyModeState] = useState(false);
   const [webcamError, setWebcamError] = useState<string | null>(null);
   const [softMuted, setSoftMuted] = useState(false);
@@ -233,7 +236,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   audioInputsRef.current = audioInputs;
   const audioOutputsRef = useRef(audioOutputs);
   audioOutputsRef.current = audioOutputs;
+  const selectedWebcamIdRef = useRef<string | null>(null);
+  selectedWebcamIdRef.current = selectedWebcamId;
   const onnxFailClosedRef = useRef(false);
+  const skipNextAudioSyncRef = useRef(false);
   const softMutedRef = useRef(false);
   softMutedRef.current = softMuted;
 
@@ -272,11 +278,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     try {
       const list = await listVideoInputDevices();
       setWebcams(list);
+      const curId = selectedWebcamIdRef.current;
       if (
         prevWebcamCountRef.current !== null &&
         list.length < prevWebcamCountRef.current &&
-        selectedWebcamId &&
-        !list.some((d) => d.deviceId === selectedWebcamId)
+        (list.length === 0 || (curId !== null && !list.some((d) => d.deviceId === curId)))
       ) {
         setDisconnectedDevice({
           role: 'webcam',
@@ -285,12 +291,26 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           reason: 'devicechange',
           silenced: false,
         });
+        setAudioOnlyModeState(true);
+        setWebcamError('Webcam disconnected');
       }
       prevWebcamCountRef.current = list.length;
     } finally {
       setWebcamsProbing(false);
     }
-  }, [selectedWebcamId]);
+  }, []);
+
+  const reportWebcamDisconnected = useCallback((reason?: string) => {
+    setAudioOnlyModeState(true);
+    setWebcamError(reason ?? 'Webcam disconnected');
+    setDisconnectedDevice({
+      role: 'webcam',
+      deviceId: null,
+      deviceName: 'Webcam',
+      reason: reason ?? 'track_ended',
+      silenced: false,
+    });
+  }, []);
 
   const refreshStreamKeyState = useCallback(async () => {
     const res = await bridge.hasStreamKey(settings.streaming.selectedTargetId);
@@ -334,11 +354,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (active) setHasStreamKey(keyRes.exists);
       setHydrated(true);
     })();
-    void refreshWebcams();
     return () => {
       active = false;
     };
-  }, [bridge, refreshWebcams]);
+  }, [bridge]);
+
+  // Initial webcam enumeration (separate from settings/VRM/backdrop hydration — BUG-29)
+  useEffect(() => {
+    void refreshWebcams();
+  }, [refreshWebcams]);
 
   // Bridge subscriptions
   useEffect(() => {
@@ -351,6 +375,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setDevicesProbing(true);
       } else if (ev.status === 'failed' || ev.status === 'stopped') {
         setDevicesProbing(false);
+      }
+      // STRICT INVARIANT: never leave monitorEnabled true or stale live telemetry across restarts/crashes
+      if (ev.status === 'restarting' || ev.status === 'failed' || ev.status === 'stopped') {
+        setTelemetry(DEFAULT_TELEMETRY);
+        if (settingsRef.current.audio.monitorEnabled) {
+          settingsRef.current = {
+            ...settingsRef.current,
+            audio: { ...settingsRef.current.audio, monitorEnabled: false },
+          };
+        }
+        setSettings((prev) =>
+          prev.audio.monitorEnabled
+            ? { ...prev, audio: { ...prev.audio, monitorEnabled: false } }
+            : prev,
+        );
       }
     });
     const unsubTray = bridge.onTrayVisibilityChange((state) => {
@@ -443,11 +482,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           client.setMute(softMutedRef.current);
         },
         onDevices: (payload) => {
+          // On initial connect / crash recovery: strictly force monitorEnabled: false
+          // in BOTH React state and the immediate audio_config payload, and skip the
+          // redundant follow-up live-sync effect triggered by array identity changes.
+          skipNextAudioSyncRef.current = true;
+          if (settingsRef.current.audio.monitorEnabled) {
+            settingsRef.current = {
+              ...settingsRef.current,
+              audio: { ...settingsRef.current.audio, monitorEnabled: false },
+            };
+          }
+          setSettings((prev) =>
+            prev.audio.monitorEnabled
+              ? { ...prev, audio: { ...prev.audio, monitorEnabled: false } }
+              : prev,
+          );
           setAudioInputs(payload.inputs);
           setAudioOutputs(payload.outputs);
           setDrivers(payload.drivers);
           setDevicesProbing(false);
-          // On initial connect / crash recovery: strictly force monitorEnabled: false
           client.sendAudioConfig(
             buildAudioConfigPayload(settingsRef.current, payload.inputs, payload.outputs, true),
           );
@@ -475,7 +528,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           pushToast('error', `${err.scope.toUpperCase()} (${err.code}): ${err.message}`);
         },
         onClose: (code) => {
+          setTelemetry(DEFAULT_TELEMETRY);
           if (code === 4001) {
+            setDevicesProbing(false);
             pushToast('error', 'Sidecar auth rejected (4001).');
           }
         },
@@ -492,6 +547,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   // Sync audio_config changes live to running sidecar
   useEffect(() => {
+    if (skipNextAudioSyncRef.current) {
+      skipNextAudioSyncRef.current = false;
+      return;
+    }
     const client = sidecarClientRef.current;
     if (!client?.isConnected) return;
     client.sendAudioConfig(
@@ -608,6 +667,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const reconnectDevices = useCallback(() => {
     void refreshWebcams();
+    setWebcamReconnectSeq((s) => s + 1);
     const client = sidecarClientRef.current;
     if (client?.isConnected) {
       setDevicesProbing(true);
@@ -723,9 +783,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const updateTargetScene = useCallback(
     (updater: (scene: SceneProfile) => SceneProfile) => {
       updateSettings((prev) => {
-        const targetId = prev.studioMode.enabled
+        const rawTargetId = prev.studioMode.enabled
           ? prev.studioMode.previewSceneId
           : prev.activeSceneId;
+        const targetId = prev.scenes.some((s) => s.id === rawTargetId)
+          ? rawTargetId
+          : prev.scenes[0]?.id;
         return {
           ...prev,
           scenes: prev.scenes.map((s) => (s.id === targetId ? updater(s) : s)),
@@ -984,7 +1047,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const applyVoicePreset = useCallback(
     (presetId: string) => {
-      if (presetId !== 'onnx_custom') setOnnxError(null);
+      if (presetId !== 'onnx_custom') {
+        onnxFailClosedRef.current = false;
+        setOnnxError(null);
+      }
       updateSettings((prev) => applyVoicePresetToSettings(prev, presetId));
     },
     [applyVoicePresetToSettings, updateSettings],
@@ -998,11 +1064,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const id = `custom_${Date.now()}`;
       updateSettings((prev) => {
         const builtin = BUILTIN_VOICE_PRESETS.find((b) => b.id === prev.audio.activePresetId);
+        const prevCustom = prev.customVoicePresets.find((c) => c.id === prev.audio.activePresetId);
         const entry: CustomVoicePreset = {
           id,
           name: trimmed,
-          baseEffect: builtin?.effectType ?? 'none',
-          effectMix: builtin?.effectMix ?? 0,
+          baseEffect: builtin?.effectType ?? prevCustom?.baseEffect ?? 'none',
+          effectMix: builtin?.effectMix ?? prevCustom?.effectMix ?? 0,
           pitchSemitones: prev.audio.pitchSemitones,
           formantShift: prev.audio.formantShift,
           noiseGateDb: prev.audio.noiseGateDb,
@@ -1036,16 +1103,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const deleteCustomVoicePreset = useCallback(
     (id: string) => {
-      updateSettings((prev) => ({
-        ...prev,
-        audio:
-          prev.audio.activePresetId === id
-            ? { ...prev.audio, activePresetId: 'bypass' }
-            : prev.audio,
-        customVoicePresets: prev.customVoicePresets.filter((p) => p.id !== id),
-      }));
+      updateSettings((prev) => {
+        const next: StudioSettings = {
+          ...prev,
+          customVoicePresets: prev.customVoicePresets.filter((p) => p.id !== id),
+          scenes: prev.scenes.map((s) =>
+            s.linkedVoicePresetId === id ? { ...s, linkedVoicePresetId: null } : s,
+          ),
+        };
+        if (prev.audio.activePresetId === id) {
+          onnxFailClosedRef.current = false;
+          return applyVoicePresetToSettings(next, 'bypass');
+        }
+        return next;
+      });
     },
-    [updateSettings],
+    [applyVoicePresetToSettings, updateSettings],
   );
 
   const performResetSettings = useCallback(
@@ -1058,11 +1131,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setVrmBuffer(null);
       setVrmName('default.vrm');
       setBackdropImage(null);
+      clearSprites2d();
       setEmotionOverride(null);
       setResetCameraSeq((s) => s + 1);
       setResetModalOpen(false);
+      await refreshStreamKeyState();
     },
-    [bridge],
+    [bridge, clearSprites2d, refreshStreamKeyState],
   );
 
   const toggleAlwaysOnTop = useCallback(async () => {
@@ -1101,6 +1176,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     webcams,
     selectedWebcamId,
     setSelectedWebcamId,
+    webcamReconnectSeq,
+    reportWebcamDisconnected,
     audioOnlyMode,
     setAudioOnlyMode,
     webcamError,

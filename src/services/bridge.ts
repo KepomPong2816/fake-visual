@@ -11,33 +11,127 @@ import type {
 
 const STORAGE_KEY = 'fake-visual.settings.v1';
 
-function sanitizeSettings(raw: Partial<StudioSettings> | null | undefined): StudioSettings {
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+export function sanitizeSettings(raw: Partial<StudioSettings> | null | undefined): StudioSettings {
   const browserLocale = normalizeLocale(
     typeof navigator !== 'undefined' ? navigator.language : 'en',
   );
   const base = createDefaultStudioSettings(browserLocale);
-  if (!raw || typeof raw !== 'object') return base;
+  if (!isPlainObject(raw)) return base;
+
+  const fallbackScene = base.scenes[0];
+  const rawScenes = Array.isArray(raw.scenes)
+    ? raw.scenes.filter(isPlainObject).slice(0, 32)
+    : [];
+  const scenes =
+    rawScenes.length > 0
+      ? rawScenes.map((s, idx) => {
+          const fr: Record<string, unknown> = isPlainObject(s.framing) ? s.framing : {};
+          const lt: Record<string, unknown> = isPlainObject(s.lighting) ? s.lighting : {};
+          const lk: Record<string, unknown> = isPlainObject(lt.key) ? lt.key : {};
+          const lf: Record<string, unknown> = isPlainObject(lt.fill) ? lt.fill : {};
+          const lr: Record<string, unknown> = isPlainObject(lt.rim) ? lt.rim : {};
+          const bd: Record<string, unknown> = isPlainObject(s.backdrop) ? s.backdrop : {};
+          return {
+            id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `scene-${idx + 1}`,
+            name: typeof s.name === 'string' && s.name.trim() ? s.name.trim() : fallbackScene.name,
+            framing: {
+              ...fallbackScene.framing,
+              ...fr,
+              preset:
+                fr.preset === 'closeup' || fr.preset === 'half_body'
+                  ? (fr.preset as 'closeup' | 'half_body')
+                  : ('bust' as const),
+            },
+            lighting: {
+              ...fallbackScene.lighting,
+              ...lt,
+              preset:
+                lt.preset === 'warm_studio' || lt.preset === 'cyber_neon_rim'
+                  ? (lt.preset as 'warm_studio' | 'cyber_neon_rim')
+                  : ('broadcast_neutral' as const),
+              key: { ...fallbackScene.lighting.key, ...lk },
+              fill: { ...fallbackScene.lighting.fill, ...lf },
+              rim: { ...fallbackScene.lighting.rim, ...lr },
+            },
+            backdrop: {
+              ...fallbackScene.backdrop,
+              ...bd,
+              mode:
+                bd.mode === 'chroma_green' ||
+                bd.mode === 'chroma_blue' ||
+                bd.mode === 'custom_hex' ||
+                bd.mode === 'custom_image'
+                  ? (bd.mode as 'chroma_green' | 'chroma_blue' | 'custom_hex' | 'custom_image')
+                  : ('studio_dark' as const),
+              lastChromaMode:
+                bd.lastChromaMode === 'chroma_blue' || bd.lastChromaMode === 'custom_hex'
+                  ? (bd.lastChromaMode as 'chroma_blue' | 'custom_hex')
+                  : ('chroma_green' as const),
+              imageFit: bd.imageFit === 'contain' ? ('contain' as const) : ('cover' as const),
+            },
+            pipVisible: typeof s.pipVisible === 'boolean' ? s.pipVisible : fallbackScene.pipVisible,
+            linkedVoicePresetId:
+              typeof s.linkedVoicePresetId === 'string' && s.linkedVoicePresetId.trim()
+                ? s.linkedVoicePresetId.trim()
+                : null,
+          };
+        })
+      : base.scenes;
+
+  const rawVcam: Record<string, unknown> = isPlainObject(raw.virtualCam) ? raw.virtualCam : {};
+  const resolution =
+    rawVcam.resolution === '480p30' || rawVcam.resolution === '1080p30'
+      ? rawVcam.resolution
+      : '720p30';
+  const rawStudio: Record<string, unknown> = isPlainObject(raw.studioMode) ? raw.studioMode : {};
+  const rawAudio: Record<string, unknown> = isPlainObject(raw.audio) ? raw.audio : {};
+  const rawCal: Record<string, unknown> = isPlainObject(raw.calibration) ? raw.calibration : {};
+  const rawRec: Record<string, unknown> = isPlainObject(raw.recording) ? raw.recording : {};
+  const rawStream: Record<string, unknown> = isPlainObject(raw.streaming) ? raw.streaming : {};
+
+  const validSceneId = (id: unknown): string =>
+    typeof id === 'string' && scenes.some((s) => s.id === id) ? id : scenes[0].id;
 
   const merged: StudioSettings = {
     ...base,
     ...raw,
     schemaVersion: 1,
-    language: raw.language ? normalizeLocale(raw.language) : base.language,
-    calibration: { ...base.calibration, ...(raw.calibration ?? {}) },
+    language: raw.language !== undefined ? normalizeLocale(raw.language as string) : base.language,
+    performanceMode:
+      raw.performanceMode === 'performance_30' ? 'performance_30' : 'smooth_60',
+    avatarMode:
+      raw.avatarMode === '2.5d' || raw.avatarMode === '2d' ? raw.avatarMode : '3d',
+    lipSyncMode:
+      raw.lipSyncMode === 'vision' || raw.lipSyncMode === 'audio' ? raw.lipSyncMode : 'hybrid',
+    calibration: { ...base.calibration, ...rawCal },
     audio: {
       ...base.audio,
-      ...(raw.audio ?? {}),
+      ...rawAudio,
       // STRICT INVARIANT: monitorEnabled MUST ALWAYS reset to false on load/import/reset
       monitorEnabled: false,
     },
-    virtualCam: { ...base.virtualCam, ...(raw.virtualCam ?? {}) },
-    recording: { ...base.recording, ...(raw.recording ?? {}) },
-    streaming: { ...base.streaming, ...(raw.streaming ?? {}) },
-    studioMode: { ...base.studioMode, ...(raw.studioMode ?? {}) },
-    scenes:
-      Array.isArray(raw.scenes) && raw.scenes.length > 0 ? raw.scenes : base.scenes,
+    virtualCam: {
+      ...base.virtualCam,
+      ...rawVcam,
+      resolution,
+      mirrorOutput: Boolean(rawVcam.mirrorOutput),
+    },
+    recording: { ...base.recording, ...rawRec },
+    streaming: { ...base.streaming, ...rawStream },
+    studioMode: {
+      ...base.studioMode,
+      ...rawStudio,
+      previewSceneId: validSceneId(rawStudio.previewSceneId),
+      programSceneId: validSceneId(rawStudio.programSceneId),
+    },
+    activeSceneId: validSceneId(raw.activeSceneId),
+    scenes,
     customVoicePresets: Array.isArray(raw.customVoicePresets)
-      ? raw.customVoicePresets
+      ? raw.customVoicePresets.filter(isPlainObject).slice(0, 64) as unknown as StudioSettings['customVoicePresets']
       : base.customVoicePresets,
   };
   return merged;

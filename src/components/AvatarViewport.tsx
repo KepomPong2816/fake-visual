@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { ArrowRight, Sparkles, Upload } from 'lucide-react';
 import { Avatar2DCanvas } from '../avatar/Avatar2DCanvas';
 import { AvatarScene } from '../avatar/AvatarScene';
-import { loadVrmFromBuffer, loadVrmFromUrl } from '../avatar/vrmLoader';
+import { loadVrmFromBuffer, loadVrmFromUrl, MAX_BACKDROP_IMAGE_BYTES, MAX_VRM_BYTES } from '../avatar/vrmLoader';
 import { CHROMA_BLUE_HEX, CHROMA_GREEN_HEX, STUDIO_DARK_HEX } from '../constants/presets';
 import { useI18n } from '../i18n';
 import { getBridge } from '../services/bridge';
@@ -53,6 +53,9 @@ export function AvatarViewport() {
     backdropImage,
     setBackdropImage,
     selectedWebcamId,
+    webcamReconnectSeq,
+    reportWebcamDisconnected,
+    updateSceneBackdrop,
     audioOnlyMode,
     setAudioOnlyMode,
     telemetry,
@@ -83,6 +86,7 @@ export function AvatarViewport() {
   const avatar2dRef = useRef<Avatar2DCanvas | null>(null);
   const preview2dRef = useRef<Avatar2DCanvas | null>(null);
   const trackerRef = useRef<FaceTracker | null>(null);
+  const dragDepthRef = useRef(0);
 
   const stateRef = useRef({
     settings,
@@ -168,6 +172,7 @@ export function AvatarViewport() {
       return;
     }
     sceneRef.current = avatarScene;
+    avatarScene.setPerformanceMode(stateRef.current.settings.performanceMode);
     avatarScene.setRenderStyle(settings.avatarMode === '2.5d' ? '2.5d' : '3d');
 
     const resizeObserver = new ResizeObserver((entries) => {
@@ -220,7 +225,8 @@ export function AvatarViewport() {
       ro.disconnect();
       avatar2dRef.current = null;
     };
-  }, [is2D, imagePreviewUrl, sprites2d]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [is2D]);
 
   // Initialize lightweight live Studio Mode Stage (Preview) canvas when Preview Quality === 'live'
   useEffect(() => {
@@ -256,7 +262,8 @@ export function AvatarViewport() {
       ro.disconnect();
       preview2dRef.current = null;
     };
-  }, [settings.studioMode.enabled, effectivePreview, imagePreviewUrl, sprites2d]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.studioMode.enabled, effectivePreview]);
 
   // Main unified RAF loop driving 3D/2.5D OR 2D + FV01 frame feed + SM-2 Smart Tray Pause
   useEffect(() => {
@@ -466,6 +473,7 @@ export function AvatarViewport() {
   useEffect(() => {
     let active = true;
     let currentStream: MediaStream | null = null;
+    const endedListeners: Array<{ track: MediaStreamTrack; fn: () => void }> = [];
     const tracker = new FaceTracker();
     trackerRef.current = tracker;
 
@@ -480,6 +488,13 @@ export function AvatarViewport() {
         return;
       }
       currentStream = cam.stream;
+      for (const tr of cam.stream.getVideoTracks()) {
+        const onEnded = () => {
+          if (active) reportWebcamDisconnected('Webcam disconnected');
+        };
+        tr.addEventListener('ended', onEnded);
+        endedListeners.push({ track: tr, fn: onEnded });
+      }
       setAudioOnlyMode(false);
       if (videoRef.current) {
         videoRef.current.srcObject = cam.stream;
@@ -494,23 +509,35 @@ export function AvatarViewport() {
 
     return () => {
       active = false;
+      for (const { track, fn } of endedListeners) {
+        track.removeEventListener('ended', fn);
+      }
       currentStream?.getTracks().forEach((tr) => tr.stop());
       tracker.dispose();
       trackerRef.current = null;
     };
-  }, [selectedWebcamId, setAudioOnlyMode]);
+  }, [selectedWebcamId, webcamReconnectSeq, setAudioOnlyMode, reportWebcamDisconnected]);
 
   const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    dragDepthRef.current = 0;
     setDragging(false);
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     const bridge = getBridge();
-    const bytes = new Uint8Array(await file.arrayBuffer());
     const lower = file.name.toLowerCase();
 
+    // Validate extension & file size BEFORE reading file.arrayBuffer() into RAM (BUG-43)
     if (lower.endsWith('.vrm')) {
+      if (file.size <= 12 || file.size > MAX_VRM_BYTES) {
+        pushToast(
+          'error',
+          t('avatar.vrmError', { reason: 'VRM file must be between 13 bytes and 100 MB.' }),
+        );
+        return;
+      }
       try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
         const saved = await bridge.saveDroppedVrm(bytes, file.name);
         loadVrmAsset(saved.bytes, saved.fileName);
         pushToast('success', t('avatar.vrmLoaded', { name: saved.fileName }));
@@ -529,13 +556,22 @@ export function AvatarViewport() {
       lower.endsWith('.jpeg') ||
       lower.endsWith('.webp')
     ) {
+      if (file.size <= 0 || file.size > MAX_BACKDROP_IMAGE_BYTES) {
+        pushToast(
+          'error',
+          t('backdrop.imageError', { reason: 'Image must be 20 MB or smaller.' }),
+        );
+        return;
+      }
       try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
         const saved = await bridge.saveDroppedBackdrop(bytes, file.name);
         setBackdropImage({
           bytes: saved.bytes,
           mimeType: saved.mimeType,
           fileName: saved.fileName,
         });
+        updateSceneBackdrop((prev) => ({ ...prev, mode: 'custom_image' }));
         pushToast('success', t('backdrop.imageLoaded', { name: saved.fileName }));
       } catch (err) {
         pushToast(
@@ -546,16 +582,32 @@ export function AvatarViewport() {
       return;
     }
 
+    if (/\.(gif|bmp|svg|tiff?|ico|avif)$/i.test(lower)) {
+      pushToast(
+        'error',
+        t('backdrop.imageError', { reason: 'Supported image formats: .png, .jpg, .jpeg, .webp' }),
+      );
+      return;
+    }
+
     pushToast('error', t('errors.invalidVrmExtension'));
   };
 
   return (
     <div
-      onDragOver={(e) => {
+      onDragEnter={(e) => {
         e.preventDefault();
+        dragDepthRef.current += 1;
         setDragging(true);
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragging(false);
+      }}
       onDrop={(e) => void handleDrop(e)}
       className="relative flex flex-1 min-h-0 items-center justify-center gap-3 overflow-hidden p-3"
     >

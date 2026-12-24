@@ -76,7 +76,22 @@ jobs:
           npm run build:engine
 
       - name: Smoke-test bundled sidecar executable
-        run: dist-engine\fake-visual-engine\fake-visual-engine.exe --self-test
+        shell: pwsh
+        run: |
+          $raw = & dist-engine\fake-visual-engine\fake-visual-engine.exe --self-test
+          if ($LASTEXITCODE -ne 0) {
+            throw "Sidecar --self-test exited with code $LASTEXITCODE"
+          }
+          Write-Host $raw
+          $report = $raw | ConvertFrom-Json
+          if (-not $report.ok) { throw 'Self-test reported ok=false' }
+          if (-not $report.sounddevice.ok) { throw 'Self-test reported sounddevice.ok=false' }
+          if (-not $report.providers -or $report.providers.Count -eq 0) { throw 'No ONNX providers reported' }
+          if ('${{ matrix.arch }}' -eq 'x64') {
+            if (-not $report.pyvirtualcam.importOk) { throw 'pyvirtualcam missing on x64 build' }
+            if ($report.providers -notcontains 'DmlExecutionProvider') { throw 'DmlExecutionProvider missing on x64 build' }
+          }
+          Write-Host '[OK] Sidecar --self-test invariants verified'
 
       - name: Package Windows NSIS installer (${{ matrix.arch }})
         shell: pwsh
@@ -89,6 +104,20 @@ jobs:
           } else {
             npx electron-builder --win --${{ matrix.arch }} --publish never
           }
+
+      - name: Smoke-test packaged sidecar & bundled FFmpeg (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          $packagedEngine = Get-ChildItem -Path release\*-unpacked\resources\engine\fake-visual-engine.exe -File | Select-Object -First 1
+          if (-not $packagedEngine) { throw 'Packaged fake-visual-engine.exe not found under release/*-unpacked' }
+          $raw = & $packagedEngine.FullName --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Packaged sidecar --self-test exited with code $LASTEXITCODE" }
+          Write-Host $raw
+          $report = $raw | ConvertFrom-Json
+          if (-not $report.ok) { throw 'Packaged self-test reported ok=false' }
+          if (-not $report.ffmpeg.available) { throw 'Bundled ffmpeg.exe not detected in packaged resources/bin' }
+          if (-not $report.ffmpeg.encoders -or $report.ffmpeg.encoders.Count -eq 0) { throw 'No usable FFmpeg video encoders detected' }
+          Write-Host "[OK] Packaged sidecar & bundled FFmpeg verified (encoders: $($report.ffmpeg.encoders -join ', '))"
 
       - name: Verify installer UAC manifest (${{ matrix.arch }})
         shell: pwsh
@@ -113,7 +142,8 @@ jobs:
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
           }
-          $lines | Out-File -FilePath "release\SHA256SUMS-${{ matrix.arch }}.txt" -Encoding ascii
+          $content = ($lines -join "`n") + "`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "release\SHA256SUMS-${{ matrix.arch }}.txt"), $content, [System.Text.Encoding]::ASCII)
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v7
@@ -136,19 +166,95 @@ jobs:
         with:
           path: artifacts
 
-      - name: Merge release files and SHA256SUMS.txt
+      - name: Merge release files, multi-arch latest.yml, and SHA256SUMS.txt
         run: |
           mkdir -p release-files
           for dir in artifacts/fake-visual-win-arm64 artifacts/fake-visual-win-x64; do
             if [ -d "$dir" ]; then
-              find "$dir" -type f \( -name '*.exe' -o -name 'latest*.yml' -o -name '*.blockmap' \) -exec cp {} release-files/ \;
+              find "$dir" -type f \( -name '*.exe' -o -name '*.blockmap' \) -exec cp {} release-files/ \;
             fi
           done
           if [ -z "$(find release-files -maxdepth 1 -name '*.exe' -print -quit)" ]; then
             echo "ERROR: No installer .exe artifacts were built."
             exit 1
           fi
-          find artifacts -type f -name 'SHA256SUMS-*.txt' -exec cat {} + > release-files/SHA256SUMS.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          def parse_latest(path: Path):
+              text = path.read_text(encoding="utf-8")
+              top = {}
+              files = []
+              in_files = False
+              cur = None
+              for raw in text.splitlines():
+                  if not raw.strip():
+                      continue
+                  if raw.startswith("files:"):
+                      in_files = True
+                      continue
+                  if in_files and re.match(r"^\s*-\s+", raw):
+                      if cur:
+                          files.append(cur)
+                      cur = [raw]
+                      continue
+                  if in_files and raw.startswith("  ") and cur is not None:
+                      cur.append(raw)
+                      continue
+                  in_files = False
+                  if cur:
+                      files.append(cur)
+                      cur = None
+                  if ":" in raw:
+                      k, v = raw.split(":", 1)
+                      top[k.strip()] = v.strip()
+              if cur:
+                  files.append(cur)
+              return top, files
+
+          def entry_url(lines):
+              for ln in lines:
+                  m = re.match(r"^\s*-?\s*url:\s*(.+)$", ln)
+                  if m:
+                      return m.group(1).strip().strip("'\"")
+              return ""
+
+          candidates = [
+              Path("artifacts/fake-visual-win-x64/latest.yml"),
+              Path("artifacts/fake-visual-win-arm64/latest.yml"),
+          ]
+          existing = [p for p in candidates if p.is_file()]
+          if not existing:
+              raise SystemExit("ERROR: No latest.yml found in build artifacts.")
+          if len(existing) == 1:
+              out = existing[0].read_text(encoding="utf-8")
+          else:
+              primary_top, primary_files = parse_latest(existing[0])
+              merged_files = []
+              seen = set()
+              for p in existing:
+                  _, flist = parse_latest(p)
+                  for entry in flist:
+                      u = entry_url(entry)
+                      if u and u not in seen:
+                          seen.add(u)
+                          merged_files.append(entry)
+              lines = []
+              if "version" in primary_top:
+                  lines.append(f"version: {primary_top['version']}")
+              lines.append("files:")
+              for entry in merged_files:
+                  lines.extend(entry)
+              for key in ("path", "sha512", "releaseDate"):
+                  if key in primary_top:
+                      lines.append(f"{key}: {primary_top[key]}")
+              out = "\n".join(lines) + "\n"
+          Path("release-files/latest.yml").write_text(out, encoding="utf-8")
+          print("=== Merged release-files/latest.yml ===")
+          print(out)
+          PY
+          find artifacts -type f -name 'SHA256SUMS-*.txt' -exec cat {} + | tr -d '\r' > release-files/SHA256SUMS.txt
           ls -lh release-files/
           cat release-files/SHA256SUMS.txt
 
@@ -158,3 +264,15 @@ jobs:
           name: Fake Visual Studio ${{ github.ref_name }}
           files: release-files/*
           generate_release_notes: true
+
+      - name: Prune older GitHub Releases and tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ github.ref_name }}
+        run: |
+          echo "Keeping current release: $CURRENT_TAG"
+          gh release list --repo "${{ github.repository }}" --limit 100 --json tagName --jq ".[] | select(.tagName != \"\" and .tagName != \"$CURRENT_TAG\") | .tagName" | while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            echo "Deleting older release and tag: $tag"
+            gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag
+          done

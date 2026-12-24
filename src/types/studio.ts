@@ -345,7 +345,7 @@ export interface FakeVisualAPI {
   loadSettings(): Promise<StudioSettings>;
   saveSettings(partial: Partial<StudioSettings>): Promise<StudioSettings>;
   resetSettings(opts?: { deleteCustomVoicePresets?: boolean }): Promise<StudioSettings>;
-  exportSettings(): Promise<{ canceled: boolean; filePath?: string }>;
+  exportSettings(): Promise<{ canceled: boolean; filePath?: string; error?: string }>;
   importSettings(): Promise<{ canceled: boolean; settings?: StudioSettings; error?: string }>;
   setStreamKey(targetId: string, rawKey: string): Promise<{ ok: boolean }>;
   hasStreamKey(targetId: string): Promise<{ exists: boolean }>;
@@ -361,7 +361,7 @@ export interface FakeVisualAPI {
   loadLastBackdropImage(): Promise<LoadedImageAsset | null>;
   pickOnnxModel(): Promise<OnnxPickedModel | null>;
   pickRecordingDir(): Promise<string | null>;
-  openRecordingFolder(): Promise<{ ok: boolean; path: string }>;
+  openRecordingFolder(): Promise<{ ok: boolean; path: string; error?: string }>;
   setAlwaysOnTop(enabled: boolean): Promise<boolean>;
   onTrayVisibilityChange(cb: (state: { hiddenInTray: boolean }) => void): () => void;
   onTraySoftMuteToggle?(cb: () => void): () => void;

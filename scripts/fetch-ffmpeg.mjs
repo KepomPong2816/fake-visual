@@ -51,10 +51,46 @@ function parseArch() {
   return arch;
 }
 
-function isAlreadyProvisioned(spec) {
+function sha256File(filePath) {
+  const buf = readFileSync(filePath);
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function verifyPeMachine(filePath, expectedArch) {
+  const buf = readFileSync(filePath);
+  if (buf.length < 0x40 || buf[0] !== 0x4d || buf[1] !== 0x5a) {
+    throw new Error(`Invalid PE header in ${filePath}`);
+  }
+  const peOffset = buf.readUInt32LE(0x3c);
+  if (peOffset + 6 > buf.length || buf.readUInt32LE(peOffset) !== 0x00004550) {
+    throw new Error(`Missing PE signature in ${filePath}`);
+  }
+  const machine = buf.readUInt16LE(peOffset + 4);
+  const expected = expectedArch === 'arm64' ? 0xaa64 : 0x8664;
+  if (machine !== expected) {
+    throw new Error(
+      `PE machine mismatch in ${filePath}: expected 0x${expected.toString(16)} (${expectedArch}), got 0x${machine.toString(16)}`,
+    );
+  }
+}
+
+function isAlreadyProvisioned(spec, arch) {
   if (!existsSync(FFMPEG_EXE) || !existsSync(STAMP_FILE)) return false;
-  const stamp = readFileSync(STAMP_FILE, 'utf8').trim();
-  return stamp === `${spec.sha256} ${spec.file}`;
+  const parts = readFileSync(STAMP_FILE, 'utf8').trim().split(/\s+/);
+  if (parts[0] !== spec.sha256 || parts[1] !== spec.file) return false;
+  if (parts[2]) {
+    try {
+      return sha256File(FFMPEG_EXE) === parts[2];
+    } catch {
+      return false;
+    }
+  }
+  try {
+    verifyPeMachine(FFMPEG_EXE, arch);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function downloadAndHash(url, destPath) {
@@ -90,8 +126,15 @@ async function downloadAndHash(url, destPath) {
       fileStream.end((err) => (err ? rejEnd(err) : resEnd()));
     });
   } catch (err) {
-    fileStream.destroy();
-    if (existsSync(destPath)) unlinkSync(destPath);
+    await new Promise((resClose) => {
+      fileStream.once('close', resClose);
+      fileStream.destroy();
+    });
+    try {
+      if (existsSync(destPath)) unlinkSync(destPath);
+    } catch {
+      // ignore cleanup error so original network error surfaces
+    }
     throw err;
   }
 
@@ -121,7 +164,7 @@ async function main() {
   const spec = PINNED_BUILDS[arch];
   log(`Target arch: ${arch} (${spec.tag})`);
 
-  if (isAlreadyProvisioned(spec)) {
+  if (isAlreadyProvisioned(spec, arch)) {
     log(`ffmpeg.exe already matches pinned SHA-256 (${spec.sha256.slice(0, 12)}...), skipping.`);
     return;
   }
@@ -138,12 +181,19 @@ async function main() {
 
   log(`Extracting bin/ffmpeg.exe -> ${FFMPEG_EXE}`);
   extractFfmpegExe(zipPath, FFMPEG_EXE);
-  writeFileSync(STAMP_FILE, `${spec.sha256} ${spec.file}\n`, 'utf8');
-
   if (existsSync(zipPath)) rmSync(zipPath, { force: true });
 
-  const versionOut = execFileSync(FFMPEG_EXE, ['-version'], { encoding: 'utf8' }).split(/\r?\n/)[0];
-  log(`Verified executable: ${versionOut}`);
+  verifyPeMachine(FFMPEG_EXE, arch);
+  const canExecuteOnHost = arch === 'x64' || process.arch === 'arm64';
+  if (canExecuteOnHost) {
+    const versionOut = execFileSync(FFMPEG_EXE, ['-version'], { encoding: 'utf8' }).split(/\r?\n/)[0];
+    log(`Verified executable: ${versionOut}`);
+  } else {
+    log(`Cross-arch PE header verified for ${arch} (skipping host execution on ${process.arch}).`);
+  }
+
+  const exeSha = sha256File(FFMPEG_EXE);
+  writeFileSync(STAMP_FILE, `${spec.sha256} ${spec.file} ${exeSha}\n`, 'utf8');
 }
 
 main().catch((err) => {

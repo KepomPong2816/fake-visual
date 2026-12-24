@@ -14,6 +14,7 @@ export function SceneStrip() {
   const { t } = useI18n();
   const {
     settings,
+    telemetry,
     selectScene,
     addScene,
     duplicateScene,
@@ -23,6 +24,9 @@ export function SceneStrip() {
   } = useStudio();
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const isLive = telemetry.streaming || telemetry.recording || telemetry.vcamActive;
 
   const handleCreate = () => {
     addScene(newName.trim() || t('scenes.addScene'));
@@ -77,26 +81,52 @@ export function SceneStrip() {
                   />
                   <span className="truncate">{label}</span>
                 </button>
-                {settings.scenes.length > 1 && isProgram && (
-                  <div className="ml-0.5 hidden items-center gap-0.5 group-hover:flex">
-                    <button
-                      type="button"
-                      onClick={() => duplicateScene(scene.id)}
-                      aria-label={t('scenes.duplicateScene')}
-                      title={t('scenes.duplicateScene')}
-                      className="rounded p-1 text-slate-400 hover:bg-[#1E2636] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                    >
-                      <Copy className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteScene(scene.id)}
-                      aria-label={t('scenes.deleteScene')}
-                      title={t('scenes.deleteScene')}
-                      className="rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                {(isProgram || isPreview) && (
+                  <div className="ml-0.5 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100">
+                    {settings.scenes.length < 32 && (
+                      <button
+                        type="button"
+                        onClick={() => duplicateScene(scene.id)}
+                        aria-label={t('scenes.duplicateScene')}
+                        title={t('scenes.duplicateScene')}
+                        className="rounded p-1 text-slate-400 hover:bg-[#1E2636] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                    )}
+                    {settings.scenes.length > 1 && (
+                      confirmDeleteId === scene.id ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteScene(scene.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          onBlur={() => setConfirmDeleteId(null)}
+                          className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                        >
+                          {t('common.confirm')}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isProgram && isLive) {
+                              setConfirmDeleteId(scene.id);
+                            } else if (isProgram) {
+                              setConfirmDeleteId(scene.id);
+                            } else {
+                              deleteScene(scene.id);
+                            }
+                          }}
+                          aria-label={t('scenes.deleteScene')}
+                          title={t('scenes.deleteScene')}
+                          className="rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )
+                    )}
                   </div>
                 )}
               </div>

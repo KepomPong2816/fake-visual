@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX フェイルクローズ: 生音声保護のため仮想マイクをミュートしました。",
     "onnxFailClosedBadge": "保護ミュート中",
     "softMuteActive": "ソフトミュート中 — 入力メーターは動作中。",
-    "sidecarOfflineHint": "音声エンジンは Milestone 2B/2C で接続されます。"
+    "sidecarOfflineHint": "音声エンジンはオフラインです。診断パネルから再起動してください。"
   },
   "avatar": {
     "loadVrm": ".vrm アバター読込",

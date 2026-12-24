@@ -40,18 +40,31 @@ function StudioShell() {
     toggleAlwaysOnTop,
     diagnosticsOpen,
     setDiagnosticsOpen,
+    onboardingOpen,
     setOnboardingOpen,
+    resetModalOpen,
     setResetModalOpen,
+    aboutModalOpen,
     setAboutModalOpen,
+    shortcutsModalOpen,
     setShortcutsModalOpen,
     loadVrmAsset,
     setBackdropImage,
+    updateSceneBackdrop,
     checkForUpdates,
     toasts,
     pushToast,
     dismissToast,
   } = useStudio();
   const [activeTab, setActiveTab] = useState<InspectorTab>('voice');
+  const anyModalOpen = onboardingOpen || resetModalOpen || aboutModalOpen || shortcutsModalOpen;
+
+  const openExclusiveModal = (target: 'onboarding' | 'reset' | 'about' | 'shortcuts') => {
+    setOnboardingOpen(target === 'onboarding');
+    setResetModalOpen(target === 'reset');
+    setAboutModalOpen(target === 'about');
+    setShortcutsModalOpen(target === 'shortcuts');
+  };
 
   const hotkeyHandlers = useMemo(
     () => ({
@@ -63,7 +76,7 @@ function StudioShell() {
     }),
     [toggleSoftMute, toggleChromaKey, calibrateAndReset, togglePip, toggleEmotion],
   );
-  useStudioHotkeys(hotkeyHandlers);
+  useStudioHotkeys(hotkeyHandlers, anyModalOpen);
 
   // Dispatch custom native application menu actions from Electron Main
   useEffect(() => {
@@ -94,6 +107,7 @@ function StudioShell() {
                 mimeType: loaded.mimeType,
                 fileName: loaded.fileName,
               });
+              updateSceneBackdrop((prev) => ({ ...prev, mode: 'custom_image' }));
               pushToast('success', t('backdrop.imageLoaded', { name: loaded.fileName }));
             }
           } catch (err) {
@@ -195,7 +209,7 @@ function StudioShell() {
           await bridge.restartSidecar();
           break;
         case 'broadcast:reset-settings':
-          setResetModalOpen(true);
+          openExclusiveModal('reset');
           break;
         case 'view:toggle-always-on-top':
           void toggleAlwaysOnTop();
@@ -210,10 +224,10 @@ function StudioShell() {
           updateSettings((prev) => ({ ...prev, performanceMode: 'performance_30' }));
           break;
         case 'help:setup-checklist':
-          setOnboardingOpen(true);
+          openExclusiveModal('onboarding');
           break;
         case 'help:shortcuts':
-          setShortcutsModalOpen(true);
+          openExclusiveModal('shortcuts');
           break;
         case 'help:check-updates':
           setActiveTab('settings');
@@ -221,7 +235,7 @@ function StudioShell() {
           void checkForUpdates();
           break;
         case 'help:about':
-          setAboutModalOpen(true);
+          openExclusiveModal('about');
           break;
         default:
           break;
@@ -251,6 +265,7 @@ function StudioShell() {
     setShortcutsModalOpen,
     loadVrmAsset,
     setBackdropImage,
+    updateSceneBackdrop,
     checkForUpdates,
     pushToast,
     t,

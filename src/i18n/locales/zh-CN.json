@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX 失效保护：已静音虚拟麦克风以防泄露原声。",
     "onnxFailClosedBadge": "保护静音",
     "softMuteActive": "柔和静音已开启 — 输入电平保持活跃。",
-    "sidecarOfflineHint": "音频引擎将在 Milestone 2B/2C 连接。"
+    "sidecarOfflineHint": "音频引擎已离线。请在诊断面板中重启引擎。"
   },
   "avatar": {
     "loadVrm": "加载 .vrm 形象",

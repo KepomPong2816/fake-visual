@@ -43,7 +43,7 @@ export interface VisemeWeights {
 }
 
 export function clamp(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
+  if (!Number.isFinite(value)) return min < 0 && max > 0 ? 0 : min;
   if (value < min) return min;
   if (value > max) return max;
   return value;
@@ -60,23 +60,30 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
  * alpha = 1 - exp(-lambda * dt)
  */
 export function damp(current: number, target: number, lambda: number, dt: number): number {
+  const safeTarget = Number.isFinite(target) ? target : 0;
+  const safeCurrent = Number.isFinite(current) ? current : safeTarget;
   const safeDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
   const alpha = 1 - Math.exp(-lambda * safeDt);
-  return current + (target - current) * alpha;
+  return safeCurrent + (safeTarget - safeCurrent) * alpha;
 }
 
 const _tmpMatrix = new THREE.Matrix4();
+const _tmpPos = new THREE.Vector3();
+const _tmpQuat = new THREE.Quaternion();
+const _tmpScale = new THREE.Vector3();
 const _tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 /**
  * Converts a MediaPipe 4x4 column-major facialTransformationMatrix into Euler('YXZ') radians.
+ * Decomposes out affine scale so non-unit scales cannot distort pitch extraction (BUG-40).
  */
 export function matrix4ToHeadPose(elements: ArrayLike<number>): HeadPose {
   if (elements.length < 16) {
     return { pitch: 0, yaw: 0, roll: 0 };
   }
   _tmpMatrix.fromArray(elements as number[]);
-  _tmpEuler.setFromRotationMatrix(_tmpMatrix, 'YXZ');
+  _tmpMatrix.decompose(_tmpPos, _tmpQuat, _tmpScale);
+  _tmpEuler.setFromQuaternion(_tmpQuat.normalize(), 'YXZ');
   return {
     pitch: Number.isFinite(_tmpEuler.x) ? _tmpEuler.x : 0,
     yaw: Number.isFinite(_tmpEuler.y) ? _tmpEuler.y : 0,

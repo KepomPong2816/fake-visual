@@ -30,6 +30,7 @@ function reserveFreePort(): Promise<number> {
 export interface PythonSidecarCallbacks {
   onLog?: (line: string) => void;
   onStatus?: (ev: SidecarLifecycleEvent) => void;
+  onToken?: (token: string) => void;
 }
 
 export class PythonSidecarManager {
@@ -47,6 +48,8 @@ export class PythonSidecarManager {
   private logs: string[] = [];
   private secrets = new Set<string>();
   private stopping = false;
+  private spawnGen = 0;
+  private readyTimeout: NodeJS.Timeout | null = null;
   private restartAttempts = 0;
   private restartTimer: NodeJS.Timeout | null = null;
 
@@ -76,9 +79,10 @@ export class PythonSidecarManager {
     return [...this.logs];
   }
 
-  registerSecret(secret: string): void {
+  registerSecret(secret: unknown): void {
+    if (typeof secret !== 'string') return;
     const trimmed = secret.trim();
-    if (trimmed.length >= 2) this.secrets.add(trimmed);
+    if (trimmed.length >= 6) this.secrets.add(trimmed);
   }
 
   private redact(text: string): string {
@@ -89,7 +93,17 @@ export class PythonSidecarManager {
     for (const s of this.secrets) {
       out = out.split(s).join('***REDACTED***');
     }
-    return out.replace(/(rtmps?:\/\/[^\s/]+\/[^\s/]+\/)([^\s"']+)/gi, '$1***REDACTED***');
+    out = out.replace(/(rtmps?:\/\/)([^:\s/@]+:[^@\s/]+@)/gi, '$1***REDACTED***@');
+    out = out.replace(/(rtmps?:\/\/[^\s/]+\/[^\s/]+\/)([^\s"']+)/gi, '$1***REDACTED***');
+    out = out.replace(
+      /(["'](?:streamKey|stream_key|token)["']\s*:\s*["'])([^"']+)(["'])/gi,
+      '$1***REDACTED***$3',
+    );
+    out = out.replace(
+      /([?&](?:key|token|auth|stream_key|sig|secret)=)([^&\s"']+)/gi,
+      '$1***REDACTED***',
+    );
+    return out;
   }
 
   private pushLog(raw: string): void {
@@ -113,12 +127,12 @@ export class PythonSidecarManager {
     });
   }
 
-  private resolveCommand(port: number, token: string): { cmd: string; args: string[]; cwd: string } {
+  private resolveCommand(port: number): { cmd: string; args: string[]; cwd: string } {
     if (this.isPackaged) {
       const exe = path.join(this.resourcesPath, 'engine', 'fake-visual-engine.exe');
       return {
         cmd: exe,
-        args: ['--port', String(port), '--token', token, '--parent-pid', String(process.pid)],
+        args: ['--port', String(port), '--parent-pid', String(process.pid)],
         cwd: path.dirname(exe),
       };
     }
@@ -128,7 +142,7 @@ export class PythonSidecarManager {
     const cmd = fs.existsSync(venvPython) ? venvPython : 'python';
     return {
       cmd,
-      args: [mainPy, '--port', String(port), '--token', token, '--parent-pid', String(process.pid)],
+      args: [mainPy, '--port', String(port), '--parent-pid', String(process.pid)],
       cwd: this.projectRoot,
     };
   }
@@ -148,9 +162,14 @@ export class PythonSidecarManager {
 
   async start(): Promise<SidecarConfigSnapshot> {
     this.stopping = false;
+    const myGen = ++this.spawnGen;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
+    }
+    if (this.readyTimeout) {
+      clearTimeout(this.readyTimeout);
+      this.readyTimeout = null;
     }
     if (this.proc && this.status === 'running') {
       return this.getConfigSnapshot();
@@ -158,32 +177,47 @@ export class PythonSidecarManager {
     if (this.proc) {
       const stale = this.proc;
       this.proc = null;
-      if (stale.exitCode === null) {
+      if (stale.exitCode === null && stale.signalCode === null) {
         this.killChildProcess(stale);
       }
     }
 
     this.setStatus(this.restartAttempts > 0 ? 'restarting' : 'starting');
-    this.port = await reserveFreePort();
+    const reservedPort = await reserveFreePort();
+    if (this.stopping || myGen !== this.spawnGen) {
+      return this.getConfigSnapshot();
+    }
+    this.port = reservedPort;
     this.token = crypto.randomBytes(32).toString('hex');
+    this.callbacks.onToken?.(this.token);
 
-    const { cmd, args, cwd } = this.resolveCommand(this.port, this.token);
+    const { cmd, args, cwd } = this.resolveCommand(this.port);
     this.pushLog(`Spawning sidecar on 127.0.0.1:${this.port} (${path.basename(cmd)})`);
 
     const child = spawn(cmd, args, {
       cwd,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, FAKE_VISUAL_SESSION_TOKEN: this.token },
     });
     this.proc = child;
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       let stdoutBuf = '';
+      let stderrBuf = '';
 
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
+          if (this.readyTimeout === timeout) {
+            this.readyTimeout = null;
+          }
+          if (myGen !== this.spawnGen) {
+            this.killChildProcess(child);
+            resolve();
+            return;
+          }
           if (this.proc === child) {
             this.proc = null;
           }
@@ -191,6 +225,14 @@ export class PythonSidecarManager {
           reject(new Error(`Sidecar ready handshake timed out after ${READY_TIMEOUT_MS}ms`));
         }
       }, READY_TIMEOUT_MS);
+      this.readyTimeout = timeout;
+
+      const clearHandshakeTimer = () => {
+        clearTimeout(timeout);
+        if (this.readyTimeout === timeout) {
+          this.readyTimeout = null;
+        }
+      };
 
       child.stdout?.on('data', (chunk: Buffer) => {
         if (this.proc !== child) return;
@@ -208,7 +250,7 @@ export class PythonSidecarManager {
               };
               if (parsed.event === 'ready') {
                 settled = true;
-                clearTimeout(timeout);
+                clearHandshakeTimer();
                 this.port = parsed.port ?? this.port;
                 this.ffmpegAvailable = Boolean(parsed.ffmpegAvailable);
                 this.encoders = Array.isArray(parsed.encoders) ? parsed.encoders : [];
@@ -228,32 +270,39 @@ export class PythonSidecarManager {
 
       child.stderr?.on('data', (chunk: Buffer) => {
         if (this.proc !== child) return;
-        for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+        stderrBuf += chunk.toString('utf8');
+        const lines = stderrBuf.split(/\r?\n/);
+        stderrBuf = lines.pop() ?? '';
+        for (const line of lines) {
           this.pushLog(`[stderr] ${line}`);
         }
       });
 
       child.on('error', (err) => {
+        clearHandshakeTimer();
         if (this.proc !== child) return;
         this.pushLog(`Sidecar spawn error: ${err.message}`);
         if (!settled) {
           settled = true;
-          clearTimeout(timeout);
           reject(err);
         }
       });
 
       child.on('exit', (code, signal) => {
+        clearHandshakeTimer();
         if (this.proc !== child) return;
+        if (stderrBuf.trim()) {
+          this.pushLog(`[stderr] ${stderrBuf}`);
+          stderrBuf = '';
+        }
         this.proc = null;
         this.pushLog(`Sidecar exited (code=${code}, signal=${signal})`);
         if (!settled) {
           settled = true;
-          clearTimeout(timeout);
           reject(new Error(`Sidecar exited prematurely (code=${code})`));
           return;
         }
-        if (!this.stopping) {
+        if (!this.stopping && myGen === this.spawnGen) {
           this.scheduleAutoRestart(`Unexpected exit (code=${code})`);
         } else {
           this.setStatus('stopped');
@@ -265,9 +314,9 @@ export class PythonSidecarManager {
         this.killChildProcess(child);
       }
       this.pushLog(`Sidecar startup failed: ${err instanceof Error ? err.message : String(err)}`);
-      if (!this.stopping) {
+      if (!this.stopping && myGen === this.spawnGen) {
         this.scheduleAutoRestart(err instanceof Error ? err.message : String(err));
-      } else {
+      } else if (myGen === this.spawnGen) {
         this.setStatus('failed', err instanceof Error ? err.message : String(err));
       }
     });
@@ -332,17 +381,20 @@ export class PythonSidecarManager {
       });
       ws.addEventListener('message', (ev) => {
         try {
-          const parsed = JSON.parse(String(ev.data)) as { type?: string };
+          const parsed = JSON.parse(String(ev.data)) as {
+            type?: string;
+            ok?: boolean;
+            error?: string;
+          };
           if (parsed.type === 'auth_ok') {
             ws.send(JSON.stringify(message));
-            setTimeout(() => {
-              try {
-                ws.close();
-              } catch {
-                // ignore
-              }
-              done({ ok: true });
-            }, 80);
+          } else if (parsed.type === 'control_ack') {
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
+            done({ ok: Boolean(parsed.ok), error: parsed.error });
           }
         } catch {
           // ignore
@@ -359,30 +411,59 @@ export class PythonSidecarManager {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.spawnGen += 1;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
+    if (this.readyTimeout) {
+      clearTimeout(this.readyTimeout);
+      this.readyTimeout = null;
+    }
     const child = this.proc;
+    const wasRunning = this.status === 'running' && this.port > 0 && Boolean(this.token);
     this.proc = null;
-    if (!child || child.exitCode !== null) {
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
       this.setStatus('stopped');
       return;
     }
 
     const pid = child.pid;
+    if (process.platform === 'win32') {
+      // Request graceful shutdown over control WS first so FFmpeg finalizes recordings cleanly,
+      // then fall back to taskkill /T /F so no orphaned ffmpeg.exe survives.
+      if (wasRunning) {
+        const exitedGracefully = new Promise<boolean>((resolve) => {
+          const t = setTimeout(() => resolve(false), 1200);
+          child.once('exit', () => {
+            clearTimeout(t);
+            resolve(true);
+          });
+          void this.dispatchControlMessage({ type: 'shutdown' }).catch(() => {});
+        });
+        const clean = await exitedGracefully;
+        if (clean) {
+          this.setStatus('stopped');
+          return;
+        }
+      }
+      if (pid && child.exitCode === null && child.signalCode === null) {
+        await new Promise<void>((resolve) => {
+          execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => resolve());
+        });
+      }
+      this.setStatus('stopped');
+      return;
+    }
+
     await new Promise<void>((resolve) => {
       const killTimer = setTimeout(() => {
-        if (process.platform === 'win32' && pid) {
-          execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => resolve());
-        } else {
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // ignore
-          }
-          resolve();
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // ignore
         }
+        resolve();
       }, 3000);
 
       child.once('exit', () => {

@@ -75,6 +75,7 @@ export class FaceTracker {
   private delegate: 'GPU' | 'CPU' | null = null;
   private initPromise: Promise<boolean> | null = null;
   private lastTimestampMs = -1;
+  private disposed = false;
 
   get activeDelegate(): 'GPU' | 'CPU' | null {
     return this.delegate;
@@ -85,6 +86,7 @@ export class FaceTracker {
   }
 
   async init(): Promise<boolean> {
+    if (this.disposed) return false;
     if (this.landmarker) return true;
     if (this.initPromise) return this.initPromise;
 
@@ -97,6 +99,7 @@ export class FaceTracker {
   private async _initInternal(): Promise<boolean> {
     try {
       const vision = await FilesetResolver.forVisionTasks('./mediapipe/wasm');
+      if (this.disposed) return false;
       const commonOptions = {
         runningMode: 'VIDEO' as const,
         numFaces: 1,
@@ -108,23 +111,42 @@ export class FaceTracker {
       };
 
       try {
-        this.landmarker = await FaceLandmarker.createFromOptions(vision, {
+        const created = await FaceLandmarker.createFromOptions(vision, {
           ...commonOptions,
           baseOptions: {
             modelAssetPath: './mediapipe/face_landmarker.task',
             delegate: 'GPU',
           },
         });
+        if (this.disposed) {
+          try {
+            created.close();
+          } catch {
+            // ignore
+          }
+          return false;
+        }
+        this.landmarker = created;
         this.delegate = 'GPU';
         return true;
       } catch {
-        this.landmarker = await FaceLandmarker.createFromOptions(vision, {
+        if (this.disposed) return false;
+        const created = await FaceLandmarker.createFromOptions(vision, {
           ...commonOptions,
           baseOptions: {
             modelAssetPath: './mediapipe/face_landmarker.task',
             delegate: 'CPU',
           },
         });
+        if (this.disposed) {
+          try {
+            created.close();
+          } catch {
+            // ignore
+          }
+          return false;
+        }
+        this.landmarker = created;
         this.delegate = 'CPU';
         return true;
       }
@@ -175,6 +197,7 @@ export class FaceTracker {
   }
 
   dispose(): void {
+    this.disposed = true;
     try {
       this.landmarker?.close();
     } catch {

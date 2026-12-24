@@ -216,25 +216,30 @@ export class VrmRigController {
     const neckBone = vrm.humanoid?.getNormalizedBoneNode('neck');
     const chestBone = vrm.humanoid?.getNormalizedBoneNode('chest');
 
+    // VRM 0.x models are rotated 180 deg around Y by rotateVRM0(), which inverts
+    // normalized bone pitch & roll relative to VRM 1.0 (BUG-35).
+    const vrm0Sign =
+      (vrm.meta as { metaVersion?: string } | undefined)?.metaVersion === '0' ? -1 : 1;
+
     if (headBone) {
       headBone.rotation.order = 'YXZ';
       headBone.rotation.set(
-        this.smoothedPose.pitch * 0.7,
+        this.smoothedPose.pitch * 0.7 * vrm0Sign,
         this.smoothedPose.yaw * 0.7,
-        this.smoothedPose.roll * 0.7,
+        this.smoothedPose.roll * 0.7 * vrm0Sign,
       );
     }
     if (neckBone) {
       neckBone.rotation.order = 'YXZ';
       neckBone.rotation.set(
-        this.smoothedPose.pitch * 0.3,
+        this.smoothedPose.pitch * 0.3 * vrm0Sign,
         this.smoothedPose.yaw * 0.3,
-        this.smoothedPose.roll * 0.3,
+        this.smoothedPose.roll * 0.3 * vrm0Sign,
       );
     }
     if (chestBone && inIdleFallback) {
       const breath = Math.sin(2 * Math.PI * IDLE_BREATH_HZ * this.timeSec);
-      chestBone.rotation.set(breath * 0.015, 0, 0);
+      chestBone.rotation.set(breath * 0.015 * vrm0Sign, 0, 0);
     } else if (chestBone && input.faceDetected) {
       chestBone.rotation.set(
         damp(chestBone.rotation.x, 0, LAMBDA_HEAD, dt),
@@ -247,16 +252,27 @@ export class VrmRigController {
       for (const key of EXPRESSION_KEYS) {
         vrm.expressionManager.setValue(key, this.smoothedExpr[key]);
       }
-      // Keep combined 'blink' driven at max(L,R) for avatars binding only blink
-      vrm.expressionManager.setValue(
-        'blink',
-        Math.min(this.smoothedExpr.blinkLeft, this.smoothedExpr.blinkRight),
-      );
+      // Avoid 2.0x additive blink over-deformation when per-eye blink expressions exist (BUG-33).
+      const hasPerEyeBlink =
+        typeof vrm.expressionManager.getExpression === 'function' &&
+        Boolean(
+          vrm.expressionManager.getExpression('blinkLeft') ||
+            vrm.expressionManager.getExpression('blinkRight'),
+        );
+      if (hasPerEyeBlink) {
+        vrm.expressionManager.setValue('blink', 0);
+      } else {
+        vrm.expressionManager.setValue(
+          'blink',
+          Math.max(this.smoothedExpr.blinkLeft, this.smoothedExpr.blinkRight),
+        );
+      }
     }
 
     if (vrm.lookAt) {
       vrm.lookAt.yaw = this.smoothedGaze.x * 30;
-      vrm.lookAt.pitch = this.smoothedGaze.y * 25;
+      // VRMLookAt uses negative pitch for looking UP (BUG-34).
+      vrm.lookAt.pitch = -this.smoothedGaze.y * 25;
     } else {
       const leftEye = vrm.humanoid?.getNormalizedBoneNode('leftEye');
       const rightEye = vrm.humanoid?.getNormalizedBoneNode('rightEye');

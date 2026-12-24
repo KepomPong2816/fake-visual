@@ -14,7 +14,26 @@ import {
 
 const MAX_VRM_BYTES = 100 * 1024 * 1024;
 const MAX_BACKDROP_BYTES = 20 * 1024 * 1024;
+const MAX_SETTINGS_JSON_BYTES = 5 * 1024 * 1024;
+const MAX_SCENES = 32;
+const MAX_CUSTOM_PRESETS = 64;
 const GLB_MAGIC = 0x46546c67;
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function asNullableString(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed ? trimmed : null;
+}
+
+function asHexColor(val: unknown, fallback: string): string {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toUpperCase() : fallback;
+}
 
 function clamp(val: unknown, min: number, max: number, fallback: number): number {
   const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
@@ -65,91 +84,128 @@ function sanitizeSettings(
   defaultLocale: SupportedLocale,
 ): StudioSettings {
   const base = createDefaultSettings(defaultLocale);
-  if (!raw || typeof raw !== 'object') return base;
+  if (!isPlainObject(raw)) return base;
 
-  const bufferRaw = raw.audio?.bufferSize;
+  const rawAudio = isPlainObject(raw.audio) ? (raw.audio as Partial<StudioSettings['audio']>) : {};
+  const rawCal = isPlainObject(raw.calibration)
+    ? (raw.calibration as Partial<StudioSettings['calibration']>)
+    : {};
+  const rawVcam = isPlainObject(raw.virtualCam)
+    ? (raw.virtualCam as Partial<StudioSettings['virtualCam']>)
+    : {};
+  const rawRec = isPlainObject(raw.recording)
+    ? (raw.recording as Partial<StudioSettings['recording']>)
+    : {};
+  const rawStream = isPlainObject(raw.streaming)
+    ? (raw.streaming as Partial<StudioSettings['streaming']>)
+    : {};
+  const rawStudio = isPlainObject(raw.studioMode)
+    ? (raw.studioMode as Partial<StudioSettings['studioMode']>)
+    : {};
+
+  const bufferRaw = rawAudio.bufferSize;
   const bufferSize =
     bufferRaw === 256 || bufferRaw === 512 || bufferRaw === 1024 ? bufferRaw : 256;
 
-  const scenes: SceneProfile[] = Array.isArray(raw.scenes) && raw.scenes.length > 0
-    ? raw.scenes.map((s) => ({
-        id: String(s.id || 'scene'),
-        name: String(s.name || 'Scene'),
-        framing: {
-          preset: s.framing?.preset === 'closeup' || s.framing?.preset === 'half_body'
-            ? s.framing.preset
-            : 'bust',
-          locked: Boolean(s.framing?.locked),
-          panX: clamp(s.framing?.panX, -5, 5, 0),
-          panY: clamp(s.framing?.panY, -5, 5, 0),
-          zoom: clamp(s.framing?.zoom, 0.25, 4, 1),
-        },
-        lighting: {
-          preset:
-            s.lighting?.preset === 'warm_studio' || s.lighting?.preset === 'cyber_neon_rim'
-              ? s.lighting.preset
-              : 'broadcast_neutral',
-          customized: Boolean(s.lighting?.customized),
-          exposure: clamp(s.lighting?.exposure, 0.5, 2.0, 1.1),
-          key: {
-            color: typeof s.lighting?.key?.color === 'string' ? s.lighting.key.color : '#FFFFFF',
-            intensity: clamp(s.lighting?.key?.intensity, 0, 4, 1.85),
-          },
-          fill: {
-            color: typeof s.lighting?.fill?.color === 'string' ? s.lighting.fill.color : '#DCE6FF',
-            intensity: clamp(s.lighting?.fill?.intensity, 0, 4, 0.85),
-          },
-          rim: {
-            color: typeof s.lighting?.rim?.color === 'string' ? s.lighting.rim.color : '#818CF8',
-            intensity: clamp(s.lighting?.rim?.intensity, 0, 4, 1.2),
-          },
-        },
-        backdrop: {
-          mode:
-            s.backdrop?.mode === 'chroma_green' ||
-            s.backdrop?.mode === 'chroma_blue' ||
-            s.backdrop?.mode === 'custom_hex' ||
-            s.backdrop?.mode === 'custom_image'
-              ? s.backdrop.mode
-              : 'studio_dark',
-          lastChromaMode:
-            s.backdrop?.lastChromaMode === 'chroma_blue' ||
-            s.backdrop?.lastChromaMode === 'custom_hex'
-              ? s.backdrop.lastChromaMode
-              : 'chroma_green',
-          customHex:
-            typeof s.backdrop?.customHex === 'string' ? s.backdrop.customHex : '#00FF00',
-          imageFit: s.backdrop?.imageFit === 'contain' ? 'contain' : 'cover',
-          imageBlurPx: clamp(s.backdrop?.imageBlurPx, 0, 20, 0),
-        },
-        pipVisible: Boolean(s.pipVisible),
-        linkedVoicePresetId: s.linkedVoicePresetId ? String(s.linkedVoicePresetId) : null,
-      }))
-    : base.scenes;
+  const rawScenes = Array.isArray(raw.scenes)
+    ? (raw.scenes.filter(isPlainObject).slice(0, MAX_SCENES) as Partial<SceneProfile>[])
+    : [];
+
+  const scenes: SceneProfile[] =
+    rawScenes.length > 0
+      ? rawScenes.map((s, idx) => {
+          const fr: Record<string, unknown> = isPlainObject(s.framing) ? s.framing : {};
+          const lt: Record<string, unknown> = isPlainObject(s.lighting) ? s.lighting : {};
+          const lk: Record<string, unknown> = isPlainObject(lt.key) ? lt.key : {};
+          const lf: Record<string, unknown> = isPlainObject(lt.fill) ? lt.fill : {};
+          const lr: Record<string, unknown> = isPlainObject(lt.rim) ? lt.rim : {};
+          const bd: Record<string, unknown> = isPlainObject(s.backdrop) ? s.backdrop : {};
+          return {
+            id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `scene-${idx + 1}`,
+            name: typeof s.name === 'string' && s.name.trim() ? s.name.trim() : 'Scene',
+            framing: {
+              preset:
+                fr.preset === 'closeup' || fr.preset === 'half_body' ? fr.preset : 'bust',
+              locked: Boolean(fr.locked),
+              panX: clamp(fr.panX, -5, 5, 0),
+              panY: clamp(fr.panY, -5, 5, 0),
+              zoom: clamp(fr.zoom, 0.25, 4, 1),
+            },
+            lighting: {
+              preset:
+                lt.preset === 'warm_studio' || lt.preset === 'cyber_neon_rim'
+                  ? lt.preset
+                  : 'broadcast_neutral',
+              customized: Boolean(lt.customized),
+              exposure: clamp(lt.exposure, 0.5, 2.0, 1.1),
+              key: {
+                color: asHexColor(lk.color, '#FFFFFF'),
+                intensity: clamp(lk.intensity, 0, 4, 1.85),
+              },
+              fill: {
+                color: asHexColor(lf.color, '#DCE6FF'),
+                intensity: clamp(lf.intensity, 0, 4, 0.85),
+              },
+              rim: {
+                color: asHexColor(lr.color, '#818CF8'),
+                intensity: clamp(lr.intensity, 0, 4, 1.2),
+              },
+            },
+            backdrop: {
+              mode:
+                bd.mode === 'chroma_green' ||
+                bd.mode === 'chroma_blue' ||
+                bd.mode === 'custom_hex' ||
+                bd.mode === 'custom_image'
+                  ? bd.mode
+                  : 'studio_dark',
+              lastChromaMode:
+                bd.lastChromaMode === 'chroma_blue' || bd.lastChromaMode === 'custom_hex'
+                  ? bd.lastChromaMode
+                  : 'chroma_green',
+              customHex: asHexColor(bd.customHex, '#00FF00'),
+              imageFit: bd.imageFit === 'contain' ? 'contain' : 'cover',
+              imageBlurPx: clamp(bd.imageBlurPx, 0, 20, 0),
+            },
+            pipVisible: Boolean(s.pipVisible),
+            linkedVoicePresetId: asNullableString(s.linkedVoicePresetId),
+          };
+        })
+      : base.scenes;
 
   const customVoicePresets: CustomVoicePreset[] = Array.isArray(raw.customVoicePresets)
-    ? raw.customVoicePresets.map((p) => ({
-        id: String(p.id),
-        name: String(p.name),
-        baseEffect:
-          p.baseEffect === 'ring_mod' ||
-          p.baseEffect === 'sub_octave' ||
-          p.baseEffect === 'warm_eq'
-            ? p.baseEffect
-            : 'none',
-        effectMix: clamp(p.effectMix, 0, 1, 0),
-        pitchSemitones: clamp(p.pitchSemitones, -12, 12, 0),
-        formantShift: clamp(p.formantShift, -0.5, 0.5, 0),
-        noiseGateDb: clamp(p.noiseGateDb, -70, -15, -48),
-        voiceCleanup: Boolean(p.voiceCleanup),
-        createdAt: String(p.createdAt || new Date().toISOString()),
-        updatedAt: String(p.updatedAt || new Date().toISOString()),
-      }))
+    ? raw.customVoicePresets
+        .filter(isPlainObject)
+        .slice(0, MAX_CUSTOM_PRESETS)
+        .filter(
+          (p) =>
+            typeof p.id === 'string' &&
+            Boolean(p.id.trim()) &&
+            typeof p.name === 'string' &&
+            Boolean(p.name.trim()),
+        )
+        .map((p) => ({
+          id: String(p.id).trim(),
+          name: String(p.name).trim(),
+          baseEffect:
+            p.baseEffect === 'ring_mod' ||
+            p.baseEffect === 'sub_octave' ||
+            p.baseEffect === 'warm_eq'
+              ? p.baseEffect
+              : 'none',
+          effectMix: clamp(p.effectMix, 0, 1, 0),
+          pitchSemitones: clamp(p.pitchSemitones, -12, 12, 0),
+          formantShift: clamp(p.formantShift, -0.5, 0.5, 0),
+          noiseGateDb: clamp(p.noiseGateDb, -70, -15, -48),
+          voiceCleanup: Boolean(p.voiceCleanup),
+          createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+          updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
+        }))
     : [];
 
   return {
     schemaVersion: 1,
-    language: raw.language ? normalizeLocale(raw.language) : base.language,
+    language: raw.language !== undefined ? normalizeLocale(raw.language) : base.language,
     firstRunCompleted: Boolean(raw.firstRunCompleted),
     alwaysOnTop: Boolean(raw.alwaysOnTop),
     minimizeToTray: Boolean(raw.minimizeToTray),
@@ -166,86 +222,86 @@ function sanitizeSettings(
     mirrorTracking:
       raw.mirrorTracking !== undefined ? Boolean(raw.mirrorTracking) : base.mirrorTracking,
     calibration: {
-      active: Boolean(raw.calibration?.active),
-      pitchRad: clamp(raw.calibration?.pitchRad, -1.5, 1.5, 0),
-      yawRad: clamp(raw.calibration?.yawRad, -1.5, 1.5, 0),
-      rollRad: clamp(raw.calibration?.rollRad, -1.5, 1.5, 0),
+      active: Boolean(rawCal.active),
+      pitchRad: clamp(rawCal.pitchRad, -1.5, 1.5, 0),
+      yawRad: clamp(rawCal.yawRad, -1.5, 1.5, 0),
+      rollRad: clamp(rawCal.rollRad, -1.5, 1.5, 0),
     },
     audio: {
-      inputDeviceName: raw.audio?.inputDeviceName ?? null,
-      outputDeviceName: raw.audio?.outputDeviceName ?? null,
-      monitorOutputName: raw.audio?.monitorOutputName ?? null,
+      inputDeviceName: asNullableString(rawAudio.inputDeviceName),
+      outputDeviceName: asNullableString(rawAudio.outputDeviceName),
+      monitorOutputName: asNullableString(rawAudio.monitorOutputName),
       // STRICT INVARIANT: monitorEnabled MUST ALWAYS reset to false on load/import/reset
       monitorEnabled: false,
       bufferSize,
-      activePresetId: String(raw.audio?.activePresetId || 'bypass'),
-      pitchSemitones: clamp(raw.audio?.pitchSemitones, -12, 12, 0),
-      formantShift: clamp(raw.audio?.formantShift, -0.5, 0.5, 0),
-      noiseGateDb: clamp(raw.audio?.noiseGateDb, -70, -15, -60),
-      voiceCleanup: Boolean(raw.audio?.voiceCleanup),
-      onnxModelPath: raw.audio?.onnxModelPath ?? null,
+      activePresetId:
+        typeof rawAudio.activePresetId === 'string' && rawAudio.activePresetId.trim()
+          ? rawAudio.activePresetId.trim()
+          : 'bypass',
+      pitchSemitones: clamp(rawAudio.pitchSemitones, -12, 12, 0),
+      formantShift: clamp(rawAudio.formantShift, -0.5, 0.5, 0),
+      noiseGateDb: clamp(rawAudio.noiseGateDb, -70, -15, -60),
+      voiceCleanup: Boolean(rawAudio.voiceCleanup),
+      onnxModelPath: asNullableString(rawAudio.onnxModelPath),
     },
     virtualCam: {
       resolution:
-        raw.virtualCam?.resolution === '480p30' || raw.virtualCam?.resolution === '1080p30'
-          ? raw.virtualCam.resolution
+        rawVcam.resolution === '480p30' || rawVcam.resolution === '1080p30'
+          ? rawVcam.resolution
           : '720p30',
-      mirrorOutput: Boolean(raw.virtualCam?.mirrorOutput),
+      mirrorOutput: Boolean(rawVcam.mirrorOutput),
     },
     recording: {
-      mode: raw.recording?.mode === 'audio_only' ? 'audio_only' : 'video_audio',
+      mode: rawRec.mode === 'audio_only' ? 'audio_only' : 'video_audio',
       format:
-        raw.recording?.format === 'mp4' ||
-        raw.recording?.format === 'wav' ||
-        raw.recording?.format === 'm4a'
-          ? raw.recording.format
+        rawRec.format === 'mp4' || rawRec.format === 'wav' || rawRec.format === 'm4a'
+          ? rawRec.format
           : 'mkv',
-      outputDir: typeof raw.recording?.outputDir === 'string' ? raw.recording.outputDir : '',
+      outputDir: typeof rawRec.outputDir === 'string' ? rawRec.outputDir : '',
       encoder:
-        raw.recording?.encoder === 'nvenc' ||
-        raw.recording?.encoder === 'amf' ||
-        raw.recording?.encoder === 'qsv' ||
-        raw.recording?.encoder === 'libx264'
-          ? raw.recording.encoder
+        rawRec.encoder === 'nvenc' ||
+        rawRec.encoder === 'amf' ||
+        rawRec.encoder === 'qsv' ||
+        rawRec.encoder === 'libx264'
+          ? rawRec.encoder
           : 'auto',
-      videoBitrateKbps: Math.round(clamp(raw.recording?.videoBitrateKbps, 500, 50000, 6000)),
-      audioBitrateKbps: Math.round(clamp(raw.recording?.audioBitrateKbps, 64, 320, 160)),
+      videoBitrateKbps: Math.round(clamp(rawRec.videoBitrateKbps, 500, 50000, 6000)),
+      audioBitrateKbps: Math.round(clamp(rawRec.audioBitrateKbps, 64, 320, 160)),
     },
     streaming: {
-      selectedTargetId: String(raw.streaming?.selectedTargetId || 'default'),
+      selectedTargetId:
+        typeof rawStream.selectedTargetId === 'string' && rawStream.selectedTargetId.trim()
+          ? rawStream.selectedTargetId.trim()
+          : 'default',
       platform:
-        raw.streaming?.platform === 'twitch' || raw.streaming?.platform === 'custom'
-          ? raw.streaming.platform
+        rawStream.platform === 'twitch' || rawStream.platform === 'custom'
+          ? rawStream.platform
           : 'youtube',
       rtmpUrl:
-        typeof raw.streaming?.rtmpUrl === 'string'
-          ? raw.streaming.rtmpUrl
-          : base.streaming.rtmpUrl,
+        typeof rawStream.rtmpUrl === 'string' ? rawStream.rtmpUrl : base.streaming.rtmpUrl,
       encoder:
-        raw.streaming?.encoder === 'nvenc' ||
-        raw.streaming?.encoder === 'amf' ||
-        raw.streaming?.encoder === 'qsv' ||
-        raw.streaming?.encoder === 'libx264'
-          ? raw.streaming.encoder
+        rawStream.encoder === 'nvenc' ||
+        rawStream.encoder === 'amf' ||
+        rawStream.encoder === 'qsv' ||
+        rawStream.encoder === 'libx264'
+          ? rawStream.encoder
           : 'auto',
-      videoBitrateKbps: Math.round(clamp(raw.streaming?.videoBitrateKbps, 500, 25000, 4500)),
-      audioBitrateKbps: Math.round(clamp(raw.streaming?.audioBitrateKbps, 64, 320, 160)),
+      videoBitrateKbps: Math.round(clamp(rawStream.videoBitrateKbps, 500, 25000, 4500)),
+      audioBitrateKbps: Math.round(clamp(rawStream.audioBitrateKbps, 64, 320, 160)),
     },
     studioMode: {
-      enabled: Boolean(raw.studioMode?.enabled),
+      enabled: Boolean(rawStudio.enabled),
       previewQuality:
-        raw.studioMode?.previewQuality === 'live' || raw.studioMode?.previewQuality === 'lightweight'
-          ? raw.studioMode.previewQuality
+        rawStudio.previewQuality === 'live' || rawStudio.previewQuality === 'lightweight'
+          ? rawStudio.previewQuality
           : 'auto',
-      transitionType: raw.studioMode?.transitionType === 'cut' ? 'cut' : 'fade',
-      transitionDurationMs: Math.round(
-        clamp(raw.studioMode?.transitionDurationMs, 0, 2000, 300),
-      ),
-      previewSceneId: scenes.some((s) => s.id === raw.studioMode?.previewSceneId)
-        ? String(raw.studioMode?.previewSceneId)
+      transitionType: rawStudio.transitionType === 'cut' ? 'cut' : 'fade',
+      transitionDurationMs: Math.round(clamp(rawStudio.transitionDurationMs, 0, 2000, 300)),
+      previewSceneId: scenes.some((s) => s.id === rawStudio.previewSceneId)
+        ? String(rawStudio.previewSceneId)
         : scenes[0].id,
-      programSceneId: scenes.some((s) => s.id === raw.studioMode?.programSceneId)
-        ? String(raw.studioMode?.programSceneId)
+      programSceneId: scenes.some((s) => s.id === rawStudio.programSceneId)
+        ? String(rawStudio.programSceneId)
         : scenes[0].id,
     },
     activeSceneId: scenes.some((s) => s.id === raw.activeSceneId)
@@ -253,8 +309,8 @@ function sanitizeSettings(
       : scenes[0].id,
     scenes,
     customVoicePresets,
-    lastCustomVrmPath: raw.lastCustomVrmPath ?? null,
-    lastBackdropPath: raw.lastBackdropPath ?? null,
+    lastCustomVrmPath: asNullableString(raw.lastCustomVrmPath),
+    lastBackdropPath: asNullableString(raw.lastBackdropPath),
   };
 }
 
@@ -301,19 +357,26 @@ export class SettingsStore {
 
   saveSettings(partial: Partial<StudioSettings>): StudioSettings {
     const base = this.current ?? this.loadSettings(this.defaultLocale);
+    if (!isPlainObject(partial)) {
+      return base;
+    }
     const merged: Partial<StudioSettings> = {
       ...base,
       ...partial,
-      calibration: partial.calibration
+      calibration: isPlainObject(partial.calibration)
         ? { ...base.calibration, ...partial.calibration }
         : base.calibration,
-      audio: partial.audio ? { ...base.audio, ...partial.audio } : base.audio,
-      virtualCam: partial.virtualCam
+      audio: isPlainObject(partial.audio) ? { ...base.audio, ...partial.audio } : base.audio,
+      virtualCam: isPlainObject(partial.virtualCam)
         ? { ...base.virtualCam, ...partial.virtualCam }
         : base.virtualCam,
-      recording: partial.recording ? { ...base.recording, ...partial.recording } : base.recording,
-      streaming: partial.streaming ? { ...base.streaming, ...partial.streaming } : base.streaming,
-      studioMode: partial.studioMode
+      recording: isPlainObject(partial.recording)
+        ? { ...base.recording, ...partial.recording }
+        : base.recording,
+      streaming: isPlainObject(partial.streaming)
+        ? { ...base.streaming, ...partial.streaming }
+        : base.streaming,
+      studioMode: isPlainObject(partial.studioMode)
         ? { ...base.studioMode, ...partial.studioMode }
         : base.studioMode,
     };
@@ -353,9 +416,13 @@ export class SettingsStore {
   }
 
   importSettingsFromFile(filePath: string): StudioSettings {
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size > MAX_SETTINGS_JSON_BYTES) {
+      throw new Error('Settings JSON file must be a regular file of 5 MB or smaller.');
+    }
     const rawText = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(rawText) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isPlainObject(parsed)) {
       throw new Error('Settings JSON root must be an object.');
     }
     delete parsed.streamKey;
@@ -369,16 +436,26 @@ export class SettingsStore {
 
   // --- Windows DPAPI Stream Key Encryption ---
   private readSecretsMap(): Record<string, string> {
-    if (!fs.existsSync(this.secretsPath)) return {};
+    const clean: Record<string, string> = Object.create(null);
+    if (!fs.existsSync(this.secretsPath)) return clean;
     try {
       const obj = JSON.parse(fs.readFileSync(this.secretsPath, 'utf8'));
-      return obj && typeof obj === 'object' ? (obj as Record<string, string>) : {};
+      if (!isPlainObject(obj)) return clean;
+      for (const [k, v] of Object.entries(obj)) {
+        if (typeof v === 'string') {
+          clean[k] = v;
+        }
+      }
+      return clean;
     } catch {
-      return {};
+      return clean;
     }
   }
 
   setStreamKey(targetId: string, rawKey: string): { ok: boolean } {
+    if (typeof targetId !== 'string' || typeof rawKey !== 'string') {
+      return { ok: false };
+    }
     const map = this.readSecretsMap();
     const trimmed = rawKey.trim();
     if (!trimmed) {
@@ -396,24 +473,39 @@ export class SettingsStore {
   }
 
   hasStreamKey(targetId: string): boolean {
+    if (typeof targetId !== 'string') return false;
     const map = this.readSecretsMap();
-    return Boolean(map[targetId]);
+    return Object.prototype.hasOwnProperty.call(map, targetId) && Boolean(map[targetId]);
+  }
+
+  getStreamKeyStatus(
+    targetId: string,
+  ): { status: 'ok'; key: string } | { status: 'missing' } | { status: 'decrypt_failed' } {
+    const map = this.readSecretsMap();
+    if (!Object.prototype.hasOwnProperty.call(map, targetId) || !map[targetId]) {
+      return { status: 'missing' };
+    }
+    if (!safeStorage.isEncryptionAvailable()) {
+      return { status: 'decrypt_failed' };
+    }
+    try {
+      return {
+        status: 'ok',
+        key: safeStorage.decryptString(Buffer.from(map[targetId], 'base64')),
+      };
+    } catch {
+      return { status: 'decrypt_failed' };
+    }
   }
 
   getDecryptedStreamKey(targetId: string): string | null {
-    const map = this.readSecretsMap();
-    const encoded = map[targetId];
-    if (!encoded || !safeStorage.isEncryptionAvailable()) return null;
-    try {
-      return safeStorage.decryptString(Buffer.from(encoded, 'base64'));
-    } catch {
-      return null;
-    }
+    const st = this.getStreamKeyStatus(targetId);
+    return st.status === 'ok' ? st.key : null;
   }
 
   clearStreamKey(targetId: string): void {
     const map = this.readSecretsMap();
-    if (targetId in map) {
+    if (Object.prototype.hasOwnProperty.call(map, targetId)) {
       delete map[targetId];
       writeAtomic(this.secretsPath, JSON.stringify(map, null, 2));
     }
@@ -441,6 +533,8 @@ export class SettingsStore {
     const src = path.join(this.avatarsDir, 'last-custom.vrm');
     if (!fs.existsSync(src)) return null;
     try {
+      const st = fs.statSync(src);
+      if (!st.isFile() || st.size <= 12 || st.size > MAX_VRM_BYTES) return null;
       const buf = fs.readFileSync(src);
       if (buf.byteLength <= 12 || buf.byteLength > MAX_VRM_BYTES) return null;
       if (buf.readUInt32LE(0) !== GLB_MAGIC) return null;
@@ -494,9 +588,13 @@ export class SettingsStore {
   loadLastBackdropImage(): LoadedImageAsset | null {
     if (!fs.existsSync(this.backdropsDir)) return null;
     try {
-      const files = fs.readdirSync(this.backdropsDir).filter((n) => n.startsWith('last-backdrop.'));
+      const files = fs
+        .readdirSync(this.backdropsDir)
+        .filter((n) => n.startsWith('last-backdrop.') && !n.endsWith('.tmp'));
       if (files.length === 0) return null;
       const src = path.join(this.backdropsDir, files[0]);
+      const st = fs.statSync(src);
+      if (!st.isFile() || st.size <= 0 || st.size > MAX_BACKDROP_BYTES) return null;
       const buf = fs.readFileSync(src);
       const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
       const info = detectImageMime(bytes);

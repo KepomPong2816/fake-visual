@@ -7,6 +7,7 @@ Invariants:
   - collect_all for onnxruntime, pyvirtualcam, and _sounddevice_data
 """
 
+import platform
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
@@ -37,14 +38,16 @@ for pkg in ("onnxruntime", "_sounddevice_data"):
     binaries += pkg_binaries
     hiddenimports += pkg_hidden
 
-# pyvirtualcam has no prebuilt win_arm64 wheel; bundle it when installed (x64)
+# pyvirtualcam has no prebuilt win_arm64 wheel; require it on x64 and allow missing on ARM64 only (BUG-58)
+_IS_ARM64 = platform.machine().lower() in ("arm64", "aarch64")
 try:
     pkg_datas, pkg_binaries, pkg_hidden = collect_all("pyvirtualcam")
     datas += pkg_datas
     binaries += pkg_binaries
     hiddenimports += pkg_hidden
 except Exception:
-    pass
+    if not _IS_ARM64:
+        raise
 
 a = Analysis(
     [str(ROOT / "engine" / "main.py")],

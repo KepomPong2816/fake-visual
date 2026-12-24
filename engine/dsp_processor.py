@@ -65,7 +65,7 @@ class DspProcessor:
         self._out_ola = np.zeros(self.n_fft + self.block_size * 4, dtype=np.float32)
         self._win_norm = np.zeros(self.n_fft + self.block_size * 4, dtype=np.float32)
         self._prev_phase = np.zeros(self.n_bins, dtype=np.float32)
-        self._sum_phase = np.zeros(self.n_bins, dtype=np.float32)
+        self._sum_phase = np.zeros(self.n_bins, dtype=np.float64)
         self._bin_freqs = (
             2.0 * np.pi * np.arange(self.n_bins, dtype=np.float32) / self.n_fft
         )
@@ -101,6 +101,22 @@ class DspProcessor:
         self.__init__(self.sample_rate, block_size)
         self._muted = muted
         self._mute_gain = mute_gain
+
+    def reset_states(self) -> None:
+        """Clear all stateful filter/STFT buffers while preserving soft-mute state."""
+        self._in_fifo.fill(0.0)
+        self._out_ola.fill(0.0)
+        self._win_norm.fill(0.0)
+        self._prev_phase.fill(0.0)
+        self._sum_phase.fill(0.0)
+        self._hpf_zi = sosfilt_zi(self._hpf_sos) * 0.0
+        self._comp_env = 0.0
+        self._gate_gain = 1.0
+        self._ring_phase = 0.0
+        self._sub_lp_zi = sosfilt_zi(self._sub_lp_sos) * 0.0
+        self._sub_prev_sample = 0.0
+        self._sub_flip = 1.0
+        self._warm_zi = sosfilt_zi(self._warm_sos) * 0.0
 
     def set_muted(self, muted: bool) -> None:
         self._muted = bool(muted)
@@ -154,8 +170,13 @@ class DspProcessor:
         return (block * ramp).astype(np.float32, copy=False)
 
     def _apply_voice_cleanup(self, x: np.ndarray) -> np.ndarray:
+        x = np.nan_to_num(x, nan=0.0, posinf=1.0, neginf=-1.0).astype(np.float32, copy=False)
         # 1. Stateful 80 Hz high-pass filter
         y, self._hpf_zi = sosfilt(self._hpf_sos, x, zi=self._hpf_zi)
+        if not np.all(np.isfinite(y)):
+            self._hpf_zi = sosfilt_zi(self._hpf_sos) * 0.0
+            self._comp_env = 0.0
+            return np.zeros_like(x, dtype=np.float32)
         y = y.astype(np.float32, copy=False)
 
         # 2. Gentle 3:1 soft-knee RMS compressor (-20 dBFS, +2.5 dB makeup)
@@ -181,6 +202,7 @@ class DspProcessor:
         return (y * (gain_lin * makeup_lin)).astype(np.float32, copy=False)
 
     def _apply_noise_gate(self, x: np.ndarray, threshold_db: float) -> np.ndarray:
+        x = np.nan_to_num(x, nan=0.0, posinf=1.0, neginf=-1.0).astype(np.float32, copy=False)
         level_db = compute_dbfs(x)
         target_gain = 1.0 if level_db >= threshold_db else 0.0
         block_ms = (x.shape[0] / self.sample_rate) * 1000.0
@@ -253,7 +275,10 @@ class DspProcessor:
             shifted_env = env
 
         out_mag = shifted_fine * shifted_env
-        self._sum_phase += shifted_freq
+        # Wrap phase accumulator in float64 to [-pi, pi] to prevent float32 precision collapse (BUG-21)
+        self._sum_phase = (
+            self._sum_phase + shifted_freq.astype(np.float64) + np.pi
+        ) % (2.0 * np.pi) - np.pi
         out_spec = out_mag * np.exp(1j * self._sum_phase)
         out_frame = np.fft.irfft(out_spec, n=self.n_fft).astype(np.float32) * self.window
 
@@ -324,6 +349,8 @@ class DspProcessor:
         x = np.asarray(block, dtype=np.float32).reshape(-1)
         if x.size == 0:
             return x
+        if not np.all(np.isfinite(x)):
+            x = np.nan_to_num(x, nan=0.0, posinf=1.0, neginf=-1.0).astype(np.float32, copy=False)
 
         if x.shape[0] != self.block_size and x.shape[0] in (256, 512, 1024):
             self.reconfigure(x.shape[0])
@@ -345,5 +372,9 @@ class DspProcessor:
             if abs(config.pitch_semitones) >= 0.05 or abs(config.formant_shift) >= 0.01:
                 x = self._stft_pitch_formant(x, config.pitch_semitones, config.formant_shift)
             x = self._apply_character_effect(x, config.effect_type, config.effect_mix)
+
+        if not np.all(np.isfinite(x)):
+            self.reset_states()
+            return np.zeros(x.shape[0], dtype=np.float32)
 
         return self.apply_limiter(x)
