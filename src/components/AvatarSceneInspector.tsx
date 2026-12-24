@@ -88,10 +88,33 @@ export function AvatarSceneInspector() {
     input.accept = '.png,.webp,image/png,image/webp';
     input.onchange = () => {
       const file = input.files?.[0];
-      if (!file || file.size > 20 * 1024 * 1024) return;
+      if (!file) return;
+      if (file.size > 20 * 1024 * 1024) {
+        pushToast(
+          'error',
+          t('backdrop.imageError', { reason: 'Image must be 20 MB or smaller.' }),
+        );
+        return;
+      }
       const reader = new FileReader();
+      reader.onerror = () => {
+        pushToast('error', t('backdrop.imageError', { reason: 'Failed to read image file.' }));
+      };
       reader.onload = () => {
-        if (typeof reader.result === 'string') setSprite2d(slot, reader.result);
+        if (typeof reader.result !== 'string') return;
+        const dataUrl = reader.result;
+        const probe = new Image();
+        probe.onload = () => {
+          if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+            setSprite2d(slot, dataUrl);
+          } else {
+            pushToast('error', t('backdrop.imageError', { reason: 'Invalid image dimensions.' }));
+          }
+        };
+        probe.onerror = () => {
+          pushToast('error', t('backdrop.imageError', { reason: 'Corrupt or unreadable image.' }));
+        };
+        probe.src = dataUrl;
       };
       reader.readAsDataURL(file);
     };

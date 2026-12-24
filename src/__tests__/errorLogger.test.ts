@@ -62,6 +62,27 @@ describe('ErrorLogger', () => {
     expect(errLog).toContain('"streamKey":"***REDACTED***"');
   });
 
+  it('redacts userinfo credentials, stream_key, and query secrets and ignores short/non-string secrets', () => {
+    const dir = makeTempDir();
+    const logger = new ErrorLogger(dir);
+    logger.registerSecret('ab'); // too short, must not corrupt normal text
+    logger.registerSecret(12345 as unknown); // non-string ignored
+
+    logger.log(
+      'error',
+      'sidecar',
+      'about rtmp://alice:hunter2@ingest.example/app?key=querySecret99 {"stream_key":"sk_snake_1"}',
+    );
+    const errLog = fs.readFileSync(logger.getErrorLogPath(), 'utf8');
+    expect(errLog).toContain('about');
+    expect(errLog).not.toContain('alice:hunter2');
+    expect(errLog).not.toContain('querySecret99');
+    expect(errLog).not.toContain('sk_snake_1');
+    expect(errLog).toContain('rtmp://***REDACTED***@');
+    expect(errLog).toContain('?key=***REDACTED***');
+    expect(errLog).toContain('"stream_key":"***REDACTED***"');
+  });
+
   it('rotates log file to .1 when exceeding maxFileBytes', () => {
     const dir = makeTempDir();
     const logger = new ErrorLogger(dir, { maxFileBytes: 120 });

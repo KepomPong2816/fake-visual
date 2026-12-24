@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX 안전 차단: 원본 음성 보호를 위해 가상 마이크가 음소거되었습니다.",
     "onnxFailClosedBadge": "안전 차단 (음소거)",
     "softMuteActive": "부드러운 음소거 활성 — 입력 레벨은 계속 표시됩니다.",
-    "sidecarOfflineHint": "오디오 엔진은 Milestone 2B/2C에서 연결됩니다."
+    "sidecarOfflineHint": "오디오 엔진이 오프라인입니다. 진단 패널에서 다시 시작하세요."
   },
   "avatar": {
     "loadVrm": ".vrm 아바타 불러오기",

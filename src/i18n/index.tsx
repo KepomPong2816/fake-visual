@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import type { SupportedLocale } from '../types/studio';
 import en from './locales/en.json';
 import id from './locales/id.json';
@@ -140,6 +140,12 @@ export function I18nProvider({
   setLocale: (locale: SupportedLocale) => void;
   children: ReactNode;
 }) {
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
+
   const value = useMemo<I18nContextValue>(
     () => ({
       locale,

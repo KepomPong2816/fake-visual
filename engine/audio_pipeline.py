@@ -14,56 +14,73 @@ from engine.protocol import AudioConfig, SAMPLE_RATE, make_device_disconnected
 
 
 class AudioRingBuffer:
-    """Pre-allocated fixed-capacity SPSC ring buffer (zero allocations on write/read)."""
+    """Pre-allocated fixed-capacity SPSC ring buffer (zero allocations on write/read).
+
+    Uses monotonic producer/consumer cursors so `write()` only mutates `_write_pos`
+    and `read_into()` only mutates `_read_pos` — eliminating shared `_count` drift.
+    """
 
     def __init__(self, capacity: int) -> None:
         self.capacity = int(capacity)
         self._buf = np.zeros(self.capacity, dtype=np.float32)
-        self._write_idx = 0
-        self._read_idx = 0
-        self._count = 0
+        self._write_pos = 0
+        self._read_pos = 0
 
     def available_read(self) -> int:
-        return self._count
+        avail = self._write_pos - self._read_pos
+        if avail <= 0:
+            return 0
+        return self.capacity if avail > self.capacity else avail
 
     def available_write(self) -> int:
-        return self.capacity - self._count
+        return self.capacity - self.available_read()
 
     def write(self, data: np.ndarray) -> int:
         n = data.shape[0]
-        free = self.capacity - self._count
+        w = self._write_pos
+        r = self._read_pos
+        used = w - r
+        if used < 0:
+            used = 0
+        elif used > self.capacity:
+            used = self.capacity
+        free = self.capacity - used
         to_write = n if n <= free else free
         if to_write == 0:
             return 0
-        first = min(to_write, self.capacity - self._write_idx)
-        self._buf[self._write_idx : self._write_idx + first] = data[:first]
+        w_idx = w % self.capacity
+        first = min(to_write, self.capacity - w_idx)
+        self._buf[w_idx : w_idx + first] = data[:first]
         rem = to_write - first
         if rem > 0:
             self._buf[:rem] = data[first : first + rem]
-        self._write_idx = (self._write_idx + to_write) % self.capacity
-        self._count += to_write
+        self._write_pos = w + to_write
         return to_write
 
     def read_into(self, dst: np.ndarray) -> int:
         n = dst.shape[0]
-        avail = self._count
+        w = self._write_pos
+        r = self._read_pos
+        avail = w - r
+        if avail < 0:
+            avail = 0
+        elif avail > self.capacity:
+            avail = self.capacity
         to_read = n if n <= avail else avail
         if to_read > 0:
-            first = min(to_read, self.capacity - self._read_idx)
-            dst[:first] = self._buf[self._read_idx : self._read_idx + first]
+            r_idx = r % self.capacity
+            first = min(to_read, self.capacity - r_idx)
+            dst[:first] = self._buf[r_idx : r_idx + first]
             rem = to_read - first
             if rem > 0:
                 dst[first:to_read] = self._buf[:rem]
-            self._read_idx = (self._read_idx + to_read) % self.capacity
-            self._count -= to_read
+            self._read_pos = r + to_read
         if to_read < n:
             dst[to_read:] = 0.0
         return to_read
 
     def clear(self) -> None:
-        self._write_idx = 0
-        self._read_idx = 0
-        self._count = 0
+        self._read_pos = self._write_pos
 
 
 class AudioPipeline:
@@ -95,6 +112,8 @@ class AudioPipeline:
         self._audio_tee = audio_tee
 
         self._lock = threading.Lock()
+        # Guards DSP/ONNX execution vs atomic config/model swaps (never acquired in PortAudio callbacks).
+        self._proc_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
 
@@ -108,9 +127,10 @@ class AudioPipeline:
         self._in_rb = AudioRingBuffer(ring_cap)
         self._out_rb = AudioRingBuffer(ring_cap)
         self._mon_rb = AudioRingBuffer(ring_cap)
-        self._scratch_in = np.zeros(1024, dtype=np.float32)
-        self._scratch_out = np.zeros(1024, dtype=np.float32)
-        self._scratch_mon = np.zeros(1024, dtype=np.float32)
+        scratch_cap = max(4096, sample_rate // 10)
+        self._scratch_in = np.zeros(scratch_cap, dtype=np.float32)
+        self._scratch_out = np.zeros(scratch_cap, dtype=np.float32)
+        self._scratch_mon = np.zeros(scratch_cap, dtype=np.float32)
 
         # Telemetry & state
         self.input_db: float = -120.0
@@ -121,6 +141,9 @@ class AudioPipeline:
         self._lost_role: str = ""
         self._lost_reason: str = ""
         self._lost_emitted: bool = False
+        self.monitor_lost: bool = False
+        self._monitor_lost_reason: str = ""
+        self._monitor_lost_emitted: bool = False
         self._standby_mode: bool = True
 
     @property
@@ -157,11 +180,26 @@ class AudioPipeline:
         except Exception:
             pass
 
+    @staticmethod
+    def _is_benign_callback_status(status: Any) -> tuple[bool, bool]:
+        """Classify PortAudio CallbackFlags into (is_benign_only, is_xrun)."""
+        if not status:
+            return True, False
+        is_xrun = bool(
+            getattr(status, "input_overflow", False)
+            or getattr(status, "input_underflow", False)
+            or getattr(status, "output_overflow", False)
+            or getattr(status, "output_underflow", False)
+        )
+        is_priming = bool(getattr(status, "priming_output", False))
+        return (is_xrun or is_priming), is_xrun
+
     def _input_callback(self, indata: np.ndarray, frames: int, _time: Any, status: Any) -> None:
         if status:
-            if getattr(status, "input_overflow", False):
+            benign, is_xrun = self._is_benign_callback_status(status)
+            if is_xrun:
                 self.xruns += 1
-            else:
+            if not benign:
                 self.stream_lost = True
                 self._lost_role = "input"
                 self._lost_reason = str(status)
@@ -173,9 +211,10 @@ class AudioPipeline:
 
     def _output_callback(self, outdata: np.ndarray, frames: int, _time: Any, status: Any) -> None:
         if status:
-            if getattr(status, "output_underflow", False):
+            benign, is_xrun = self._is_benign_callback_status(status)
+            if is_xrun:
                 self.xruns += 1
-            else:
+            if not benign:
                 outdata.fill(0.0)
                 self.stream_lost = True
                 self._lost_role = "output"
@@ -184,58 +223,87 @@ class AudioPipeline:
         if self.stream_lost or self.onnx.fail_closed:
             outdata.fill(0.0)
             return
-        buf = self._scratch_out[:frames]
-        self._out_rb.read_into(buf)
-        if outdata.shape[1] == 1:
-            outdata[:, 0] = buf
-        else:
-            outdata[:] = buf[:, None]
+        cap = self._scratch_out.shape[0]
+        offset = 0
+        while offset < frames:
+            n = min(cap, frames - offset)
+            buf = self._scratch_out[:n]
+            self._out_rb.read_into(buf)
+            if outdata.shape[1] == 1:
+                outdata[offset : offset + n, 0] = buf
+            else:
+                outdata[offset : offset + n, :] = buf[:, None]
+            offset += n
 
     def _monitor_callback(self, outdata: np.ndarray, frames: int, _time: Any, status: Any) -> None:
         if status:
-            if getattr(status, "output_underflow", False):
+            benign, is_xrun = self._is_benign_callback_status(status)
+            if is_xrun:
                 self.xruns += 1
-            else:
+            if not benign:
                 outdata.fill(0.0)
-                self.stream_lost = True
-                self._lost_role = "monitor"
-                self._lost_reason = str(status)
+                # Isolate monitor disconnects so Virtual Mic & Recording never go silent!
+                self.monitor_lost = True
+                self._monitor_lost_reason = str(status)
                 return
-        if self.stream_lost or self.onnx.fail_closed or not self.config.monitor_enabled:
+        if self.stream_lost or self.monitor_lost or self.onnx.fail_closed or not self.config.monitor_enabled:
             outdata.fill(0.0)
             return
-        buf = self._scratch_mon[:frames]
-        self._mon_rb.read_into(buf)
-        if outdata.shape[1] == 1:
-            outdata[:, 0] = buf
-        else:
-            outdata[:] = buf[:, None]
+        cap = self._scratch_mon.shape[0]
+        offset = 0
+        while offset < frames:
+            n = min(cap, frames - offset)
+            buf = self._scratch_mon[:n]
+            self._mon_rb.read_into(buf)
+            if outdata.shape[1] == 1:
+                outdata[offset : offset + n, 0] = buf
+            else:
+                outdata[offset : offset + n, :] = buf[:, None]
+            offset += n
 
     def apply_config(self, config: AudioConfig) -> None:
-        """Apply updated AudioConfig safely (re-opening streams only as needed)."""
+        """Apply updated AudioConfig safely using copy-and-swap for ONNX/DSP state."""
+        status_to_emit: dict[str, Any] | None = None
+        err_to_emit: dict[str, Any] | None = None
+        old_onnx_to_unload: OnnxVoiceEngine | None = None
+        candidate_onnx: OnnxVoiceEngine | None = None
+        replace_onnx = False
+
         with self._lock:
             prev = self.config
-            self.config = config
-            self.dsp.reconfigure(config.block_size)
+            need_load_model = (
+                config.preset == "onnx_custom"
+                and bool(config.onnx_model_path)
+                and (
+                    config.onnx_model_path != prev.onnx_model_path
+                    or self.onnx.session is None
+                )
+            )
 
-            # ONNX lifecycle
-            if config.preset == "onnx_custom":
-                if config.onnx_model_path and (
-                    config.onnx_model_path != prev.onnx_model_path or self.onnx.session is None
-                ):
-                    status, err = self.onnx.load_model(config.onnx_model_path)
-                    if self._on_onnx_status:
-                        self._on_onnx_status(status)
-                    if err and self._on_onnx_error:
-                        self._on_onnx_error(err)
-                elif not config.onnx_model_path:
-                    # Selecting onnx_custom with no model -> fail-closed silent
-                    self.onnx.fail_closed = True
-            else:
+        # Build & load candidate ONNX engine outside _proc_lock so active audio never stalls on disk I/O
+        if need_load_model and config.onnx_model_path:
+            candidate_onnx = OnnxVoiceEngine(pipeline_sample_rate=self.sample_rate)
+            status_to_emit, err_to_emit = candidate_onnx.load_model(config.onnx_model_path)
+            replace_onnx = True
+        elif config.preset == "onnx_custom" and not config.onnx_model_path:
+            candidate_onnx = OnnxVoiceEngine(pipeline_sample_rate=self.sample_rate)
+            candidate_onnx.fail_closed = True
+            replace_onnx = True
+        elif config.preset != "onnx_custom":
+            with self._lock:
                 if self.onnx.session is not None or self.onnx.fail_closed:
-                    self.onnx.unload()
-                    if self._on_onnx_status:
-                        self._on_onnx_status(self.onnx.get_status())
+                    candidate_onnx = OnnxVoiceEngine(pipeline_sample_rate=self.sample_rate)
+                    status_to_emit = candidate_onnx.get_status()
+                    replace_onnx = True
+
+        with self._lock:
+            prev = self.config
+            with self._proc_lock:
+                self.config = config
+                self.dsp.reconfigure(config.block_size)
+                if replace_onnx and candidate_onnx is not None:
+                    old_onnx_to_unload = self.onnx
+                    self.onnx = candidate_onnx
 
             need_stream_restart = (
                 config.input_id != prev.input_id
@@ -246,6 +314,14 @@ class AudioPipeline:
                 or self._worker is None
             )
 
+        if old_onnx_to_unload is not None:
+            old_onnx_to_unload.unload()
+
+        if status_to_emit and self._on_onnx_status:
+            self._on_onnx_status(status_to_emit)
+        if err_to_emit and self._on_onnx_error:
+            self._on_onnx_error(err_to_emit)
+
         if need_stream_restart:
             self._restart_streams()
 
@@ -253,6 +329,9 @@ class AudioPipeline:
         self.stop_streams()
         self.stream_lost = False
         self._lost_emitted = False
+        self.monitor_lost = False
+        self._monitor_lost_reason = ""
+        self._monitor_lost_emitted = False
         self._in_rb.clear()
         self._out_rb.clear()
         self._mon_rb.clear()
@@ -346,28 +425,32 @@ class AudioPipeline:
         # inputDb is ALWAYS computed from captured raw audio (VU + Hybrid lip-sync)
         self.input_db = compute_dbfs(raw)
 
-        cfg = self.config
-        if cfg.preset == "onnx_custom":
-            if self.onnx.fail_closed:
-                processed = np.zeros_like(raw, dtype=np.float32)
-            else:
-                if cfg.voice_cleanup:
-                    cleaned = self.dsp._apply_voice_cleanup(raw)
+        err_to_emit: dict[str, Any] | None = None
+        with self._proc_lock:
+            cfg = self.config
+            onnx = self.onnx
+            if cfg.preset == "onnx_custom":
+                if onnx.fail_closed:
+                    processed = np.zeros_like(raw, dtype=np.float32)
                 else:
-                    cleaned = raw
-                gated = self.dsp._apply_noise_gate(cleaned, cfg.noise_gate_db)
-                out, err = self.onnx.process_block(gated, cfg.pitch_semitones)
-                if err and self._on_onnx_error:
-                    self._on_onnx_error(err)
-                processed = self.dsp.apply_limiter(out)
-        else:
-            processed = self.dsp.process_block(raw, cfg)
+                    if cfg.voice_cleanup:
+                        cleaned = self.dsp._apply_voice_cleanup(raw)
+                    else:
+                        cleaned = raw
+                    gated = self.dsp._apply_noise_gate(cleaned, cfg.noise_gate_db)
+                    out, err_to_emit = onnx.process_block(gated, cfg.pitch_semitones)
+                    processed = self.dsp.apply_limiter(out)
+            else:
+                processed = self.dsp.process_block(raw, cfg)
 
-        # SM-3 Priority Stack enforcement
-        if self.onnx.fail_closed or self.stream_lost:
-            final = np.zeros_like(raw, dtype=np.float32)
-        else:
-            final = self.dsp.apply_soft_mute(processed)
+            # SM-3 Priority Stack enforcement
+            if onnx.fail_closed or self.stream_lost:
+                final = np.zeros_like(raw, dtype=np.float32)
+            else:
+                final = self.dsp.apply_soft_mute(processed)
+
+        if err_to_emit and self._on_onnx_error:
+            self._on_onnx_error(err_to_emit)
 
         self.output_db = compute_dbfs(final)
         self.latency_ms = (time.perf_counter() - t0) * 1000.0 + (
@@ -389,10 +472,15 @@ class AudioPipeline:
                     self.config.input_id
                     if role == "input"
                     else self.config.output_id
-                    if role == "output"
-                    else self.config.monitor_output_id
                 )
                 self._emit_disconnect(role, dev_id, f"Device #{dev_id}", self._lost_reason or "DEVICE_LOST")
+
+            if self.monitor_lost and not self._monitor_lost_emitted:
+                self._monitor_lost_emitted = True
+                mon_id = self.config.monitor_output_id
+                self._emit_disconnect(
+                    "monitor", mon_id, f"Monitor #{mon_id}", self._monitor_lost_reason or "DEVICE_LOST"
+                )
 
             block_size = self.config.block_size
             if self._in_rb.available_read() < block_size:

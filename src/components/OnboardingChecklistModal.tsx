@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, AlertCircle, Loader2, X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { useI18n } from '../i18n';
 import { useStudio } from '../state/studioStore';
 import { getBridge } from '../services/bridge';
@@ -21,25 +22,26 @@ export function OnboardingChecklistModal() {
     applyRecommendedProfile,
   } = useStudio();
   const [dontShow, setDontShow] = useState(settings.firstRunCompleted);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!onboardingOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOnboardingOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onboardingOpen, setOnboardingOpen]);
+    if (onboardingOpen) {
+      setDontShow(settings.firstRunCompleted);
+    }
+  }, [onboardingOpen, settings.firstRunCompleted]);
+
+  const close = useCallback(() => {
+    updateSettings((prev) =>
+      prev.firstRunCompleted === dontShow ? prev : { ...prev, firstRunCompleted: dontShow },
+    );
+    setOnboardingOpen(false);
+  }, [dontShow, updateSettings, setOnboardingOpen]);
+
+  useModalA11y(onboardingOpen, dialogRef, close);
 
   if (!onboardingOpen) return null;
 
   const bridge = getBridge();
-  const close = () => {
-    if (dontShow) {
-      updateSettings((prev) => ({ ...prev, firstRunCompleted: true }));
-    }
-    setOnboardingOpen(false);
-  };
 
   const rows = [
     {
@@ -70,12 +72,18 @@ export function OnboardingChecklistModal() {
 
   return (
     <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t('onboarding.title')}
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl"
+      >
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-100">{t('onboarding.title')}</h2>

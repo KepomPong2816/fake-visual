@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from engine.audio_pipeline import AudioPipeline
-from engine.broadcast_encoder import BroadcastEncoder
+from engine.broadcast_encoder import BroadcastEncoder, redact_secrets
 from engine.device_discovery import list_audio_devices, probe_drivers
 from engine.onnx_engine import get_preferred_providers
 from engine.protocol import (
@@ -102,6 +102,10 @@ class SidecarServer:
             await ws.close(code=CLOSE_UNAUTHORIZED, reason="Malformed auth JSON")
             return
 
+        if not isinstance(auth_msg, dict):
+            await ws.close(code=CLOSE_UNAUTHORIZED, reason="Invalid auth payload")
+            return
+
         token_candidate = str(auth_msg.get("token", ""))
         if auth_msg.get("type") != "auth" or not hmac.compare_digest(token_candidate, self._token):
             await ws.close(code=CLOSE_UNAUTHORIZED, reason="Unauthorized")
@@ -124,10 +128,22 @@ class SidecarServer:
             try:
                 async for message in ws:
                     if isinstance(message, str):
-                        await self._handle_json(ws, message)
+                        ok, err_msg = await self._handle_json(ws, message, is_control=True)
+                        ack: dict[str, Any] = {"type": "control_ack", "ok": ok}
+                        if err_msg:
+                            ack["error"] = err_msg
+                        await self._safe_send(ws, json.dumps(ack))
             except Exception:
                 pass
             return
+
+        # Close any superseded primary renderer socket so old clients stop sending commands (BUG-25)
+        old_ws = self._active_ws
+        if old_ws is not None and old_ws is not ws:
+            try:
+                asyncio.create_task(old_ws.close(code=1000, reason="Replaced by new client"))
+            except Exception:
+                pass
 
         self._active_ws = ws
         self._ever_authenticated = True
@@ -164,64 +180,97 @@ class SidecarServer:
         if self.encoder.recording or self.encoder.streaming:
             self.encoder.feed_video(w, h, rgba)
 
-    async def _handle_json(self, ws: Any, raw: str) -> None:
+    async def _handle_json(
+        self, ws: Any, raw: str, *, is_control: bool = False
+    ) -> tuple[bool, str | None]:
         try:
             msg = json.loads(raw)
         except Exception:
-            return
+            return False, "Malformed JSON message."
         if not isinstance(msg, dict):
-            return
+            return False, "Message root must be a JSON object."
         mtype = msg.get("type")
 
-        if mtype == "ping":
-            self._last_ping_at = time.monotonic()
-            await self._safe_send(ws, json.dumps({"type": "pong", "ts": msg.get("ts", 0)}))
-            return
+        if is_control and mtype not in (
+            "stream_config",
+            "record_config",
+            "set_mute",
+            "shutdown",
+            "get_devices",
+        ):
+            return False, f"Disallowed control command: {mtype}"
 
-        if mtype == "get_devices":
-            inputs, outputs = await asyncio.to_thread(list_audio_devices)
-            drivers = probe_drivers(
-                ffmpeg_available=self.encoder.ffmpeg_available,
-                encoders=self.encoder.encoders,
-                inputs=inputs,
-                outputs=outputs,
-            )
+        try:
+            if mtype == "ping":
+                if not is_control:
+                    self._last_ping_at = time.monotonic()
+                await self._safe_send(ws, json.dumps({"type": "pong", "ts": msg.get("ts", 0)}))
+                return True, None
+
+            if mtype == "get_devices":
+                inputs, outputs = await asyncio.to_thread(list_audio_devices)
+                drivers = probe_drivers(
+                    ffmpeg_available=self.encoder.ffmpeg_available,
+                    encoders=self.encoder.encoders,
+                    inputs=inputs,
+                    outputs=outputs,
+                )
+                await self._safe_send(
+                    ws,
+                    json.dumps(
+                        {
+                            "type": "devices",
+                            "inputs": inputs,
+                            "outputs": outputs,
+                            "drivers": drivers,
+                        }
+                    ),
+                )
+                return True, None
+
+            if mtype == "audio_config":
+                cfg = AudioConfig.from_dict(msg)
+                await asyncio.to_thread(self.audio.apply_config, cfg)
+                return True, None
+
+            if mtype == "set_mute":
+                self.audio.set_muted(bool(msg.get("muted", False)))
+                return True, None
+
+            if mtype == "virtual_cam_config":
+                vcfg = VirtualCamConfig.from_dict(msg)
+                await asyncio.to_thread(self.vcam.configure, vcfg)
+                return True, None
+
+            if mtype == "record_config":
+                rcfg = RecordConfig.from_dict(msg)
+                await asyncio.to_thread(self.encoder.configure_recording, rcfg)
+                return True, None
+
+            if mtype == "stream_config":
+                scfg = StreamConfig.from_dict(msg)
+                await asyncio.to_thread(self.encoder.configure_streaming, scfg)
+                return True, None
+
+            if mtype == "shutdown":
+                self.shutdown_event.set()
+                return True, None
+
+            return False, f"Unknown command type: {mtype}"
+        except Exception as exc:
+            safe_err = redact_secrets(str(exc), (self._token,))
             await self._safe_send(
                 ws,
                 json.dumps(
                     {
-                        "type": "devices",
-                        "inputs": inputs,
-                        "outputs": outputs,
-                        "drivers": drivers,
+                        "type": "broadcast_error",
+                        "scope": "stream" if mtype == "stream_config" else "record",
+                        "code": "INVALID_COMMAND",
+                        "message": safe_err,
                     }
                 ),
             )
-            return
-
-        if mtype == "audio_config":
-            cfg = AudioConfig.from_dict(msg)
-            await asyncio.to_thread(self.audio.apply_config, cfg)
-            return
-
-        if mtype == "set_mute":
-            self.audio.set_muted(bool(msg.get("muted", False)))
-            return
-
-        if mtype == "virtual_cam_config":
-            vcfg = VirtualCamConfig.from_dict(msg)
-            await asyncio.to_thread(self.vcam.configure, vcfg)
-            return
-
-        if mtype == "record_config":
-            rcfg = RecordConfig.from_dict(msg)
-            await asyncio.to_thread(self.encoder.configure_recording, rcfg)
-            return
-
-        if mtype == "stream_config":
-            scfg = StreamConfig.from_dict(msg)
-            await asyncio.to_thread(self.encoder.configure_streaming, scfg)
-            return
+            return False, safe_err
 
     async def _telemetry_loop(self, ws: Any) -> None:
         while True:

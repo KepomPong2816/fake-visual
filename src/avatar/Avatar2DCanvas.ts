@@ -47,13 +47,6 @@ export class Avatar2DCanvas {
   private readbackCtx: CanvasRenderingContext2D | null = null;
   private lastReadbackAt = 0;
 
-  private backdropImg: HTMLImageElement | null = null;
-  private sprites: {
-    idle: HTMLImageElement | null;
-    talk: HTMLImageElement | null;
-    blink: HTMLImageElement | null;
-  } = { idle: null, talk: null, blink: null };
-
   private timeSec = 0;
   private bounce = 0;
   private tiltX = 0;
@@ -74,20 +67,42 @@ export class Avatar2DCanvas {
     this.canvas.height = Math.max(1, Math.floor(height));
   }
 
+  private backdropImg: HTMLImageElement | null = null;
+  private backdropSeq = 0;
+  private sprites: Record<'idle' | 'talk' | 'blink', HTMLImageElement | null> = {
+    idle: null,
+    talk: null,
+    blink: null,
+  };
+  private spriteSeq: Record<'idle' | 'talk' | 'blink', number> = {
+    idle: 0,
+    talk: 0,
+    blink: 0,
+  };
+
   setBackdropImageUrl(url: string | null): void {
+    const seq = ++this.backdropSeq;
     if (!url) {
       this.backdropImg = null;
       return;
     }
     const img = new Image();
     img.onload = () => {
-      this.backdropImg = img;
+      if (seq === this.backdropSeq) {
+        this.backdropImg = img;
+      }
+    };
+    img.onerror = () => {
+      if (seq === this.backdropSeq) {
+        this.backdropImg = null;
+      }
     };
     img.src = url;
   }
 
   setSprites(urls: Sprite2DSet): void {
     (['idle', 'talk', 'blink'] as const).forEach((slot) => {
+      const seq = ++this.spriteSeq[slot];
       const url = urls[slot];
       if (!url) {
         this.sprites[slot] = null;
@@ -95,7 +110,14 @@ export class Avatar2DCanvas {
       }
       const img = new Image();
       img.onload = () => {
-        this.sprites[slot] = img;
+        if (seq === this.spriteSeq[slot]) {
+          this.sprites[slot] = img;
+        }
+      };
+      img.onerror = () => {
+        if (seq === this.spriteSeq[slot]) {
+          this.sprites[slot] = null;
+        }
       };
       img.src = url;
     });

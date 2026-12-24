@@ -29,6 +29,7 @@ export function AudioControlDock() {
     renameCustomVoicePreset,
     deleteCustomVoicePreset,
     telemetry,
+    sidecarStatus,
     softMuted,
     onnxStatus,
     onnxError,
@@ -421,7 +422,9 @@ export function AudioControlDock() {
         <p className="text-[10px] text-amber-200/80">{t('voice.monitorCaution')}</p>
       </section>
 
-      <p className="text-[10px] text-slate-500">{t('voice.sidecarOfflineHint')}</p>
+      {sidecarStatus !== 'running' && (
+        <p className="text-[10px] text-slate-500">{t('voice.sidecarOfflineHint')}</p>
+      )}
     </div>
   );
 }

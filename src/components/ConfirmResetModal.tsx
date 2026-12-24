@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { useI18n } from '../i18n';
 import { useStudio } from '../state/studioStore';
 
@@ -7,27 +8,31 @@ export function ConfirmResetModal() {
   const { t } = useI18n();
   const { resetModalOpen, setResetModalOpen, performResetSettings } = useStudio();
   const [deleteCustom, setDeleteCustom] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setResetModalOpen(false), [setResetModalOpen]);
 
   useEffect(() => {
-    if (!resetModalOpen) return;
-    setDeleteCustom(false);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setResetModalOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [resetModalOpen, setResetModalOpen]);
+    if (resetModalOpen) setDeleteCustom(false);
+  }, [resetModalOpen]);
+
+  useModalA11y(resetModalOpen, dialogRef, close);
 
   if (!resetModalOpen) return null;
 
   return (
     <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t('devices.resetTitle')}
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl"
+      >
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-2 text-rose-300">
             <RotateCcw className="h-4 w-4" />

@@ -14,10 +14,14 @@ UNITY_VCAM_KEYWORDS = ("unity video capture", "unity capture")
 DIRECTSHOW_VIDEO_CLSID = r"SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance"
 
 _BT_INDIRECT_RE = re.compile(
-    r"^(?P<prefix>[^()]+?)\s*\(@System32\\drivers\\[^;]+;%1\s+(?P<role>[^%]+)%0\s*;\s*\((?P<dev>.+)\)\)\s*$",
+    r"^(?P<prefix>[^()]+?)\s*\(@System32\\drivers\\[^;]+;%1\s+(?P<role>[^%]+)%0\s*;\s*\((?P<dev>.+?)\)\s*\)\s*$",
     re.IGNORECASE,
 )
-_GHOST_EMPTY_RE = re.compile(r".+\(\s*\)\s*$")
+_BT_GENERIC_INDIRECT_RE = re.compile(
+    r"^(?P<prefix>[^()]+?)\s*\(@System32\\drivers\\[^;]+;[^;]*;\s*\((?P<dev>.+?)\)\s*\)\s*$",
+    re.IGNORECASE,
+)
+_GHOST_EMPTY_RE = re.compile(r".*\(\s*\)\s*\)?\s*$")
 
 
 def clean_device_name(name: str) -> str:
@@ -30,6 +34,11 @@ def clean_device_name(name: str) -> str:
         role = m.group("role").strip()
         dev = m.group("dev").strip()
         return f"{prefix} ({dev} {role})"
+    m2 = _BT_GENERIC_INDIRECT_RE.match(cleaned)
+    if m2:
+        prefix = m2.group("prefix").strip()
+        dev = m2.group("dev").strip()
+        return f"{prefix} ({dev})"
     return cleaned
 
 
@@ -67,14 +76,24 @@ def list_audio_devices(sd_module: Any = None) -> tuple[list[dict[str, Any]], lis
     outputs: list[dict[str, Any]] = []
 
     for idx, dev in enumerate(raw_devices):
-        name = clean_device_name(str(dev.get("name", "")))
-        if not name or is_ghost_device_name(name):
+        try:
+            if not isinstance(dev, dict):
+                continue
+            raw_name = dev.get("name")
+            if raw_name is None:
+                continue
+            name = clean_device_name(str(raw_name))
+            if not name or is_ghost_device_name(name):
+                continue
+            raw_hostapi = dev.get("hostapi")
+            api = host_name(int(raw_hostapi) if raw_hostapi is not None else -1)
+            raw_sr = dev.get("default_samplerate")
+            sample_rate = float(raw_sr) if raw_sr is not None else 48000.0
+            max_in = int(dev.get("max_input_channels") or 0)
+            max_out = int(dev.get("max_output_channels") or 0)
+            is_vc = is_virtual_cable_name(name)
+        except Exception:
             continue
-        api = host_name(int(dev.get("hostapi", -1)))
-        sample_rate = float(dev.get("default_samplerate", 48000.0))
-        max_in = int(dev.get("max_input_channels", 0))
-        max_out = int(dev.get("max_output_channels", 0))
-        is_vc = is_virtual_cable_name(name)
 
         if max_in > 0:
             inputs.append(

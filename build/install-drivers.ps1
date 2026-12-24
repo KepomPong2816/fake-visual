@@ -8,6 +8,34 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+$IsNativeArm64 = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') -or ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64')
+
+function Assert-AuthenticExecutable {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$ExePath,
+    [Parameter(Mandatory = $true)]
+    [string[]]$AllowedSubjects
+  )
+
+  $sig = Get-AuthenticodeSignature -LiteralPath $ExePath
+  if (-not $sig -or $sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) {
+    throw "Authenticode signature check failed for '$ExePath' (status: $($sig.Status))."
+  }
+
+  $subject = [string]$sig.SignerCertificate.Subject
+  $matched = $false
+  foreach ($pattern in $AllowedSubjects) {
+    if ($subject -match [regex]::Escape($pattern)) {
+      $matched = $true
+      break
+    }
+  }
+  if (-not $matched) {
+    throw "Unexpected publisher certificate for '$ExePath': $subject"
+  }
+}
+
 function Invoke-ObsInstall {
   $tmpDir = Join-Path $env:TEMP 'fv-obs-setup'
   $downloadedAndLaunched = $false
@@ -22,15 +50,25 @@ function Invoke-ObsInstall {
       $headers = @{ 'User-Agent' = 'FakeVisualStudio-Installer/1.0' }
       $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/obsproject/obs-studio/releases/latest' -Headers $headers -TimeoutSec 30
 
-      $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*-Windows-x64-Installer\.exe$' } | Select-Object -First 1
-      if (-not $asset) {
-        $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*-Full-Installer-x64\.exe$' } | Select-Object -First 1
-      }
-      if (-not $asset) {
-        $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*x64.*\.exe$' } | Select-Object -First 1
-      }
-      if (-not $asset -or -not $asset.browser_download_url) {
-        throw 'No matching Windows x64 OBS Studio installer asset found.'
+      if ($IsNativeArm64) {
+        $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*-Windows-arm64-Installer\.exe$' } | Select-Object -First 1
+        if (-not $asset) {
+          $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*arm64.*\.exe$' } | Select-Object -First 1
+        }
+        if (-not $asset -or -not $asset.browser_download_url) {
+          throw 'No matching Windows ARM64 OBS Studio installer asset found.'
+        }
+      } else {
+        $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*-Windows-x64-Installer\.exe$' } | Select-Object -First 1
+        if (-not $asset) {
+          $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*-Full-Installer-x64\.exe$' } | Select-Object -First 1
+        }
+        if (-not $asset) {
+          $asset = $release.assets | Where-Object { $_.name -match 'OBS-Studio-.*x64.*\.exe$' } | Select-Object -First 1
+        }
+        if (-not $asset -or -not $asset.browser_download_url) {
+          throw 'No matching Windows x64 OBS Studio installer asset found.'
+        }
       }
 
       $installerPath = Join-Path $tmpDir 'OBS-Studio-Installer.exe'
@@ -40,9 +78,13 @@ function Invoke-ObsInstall {
         throw 'Downloaded OBS Studio installer appears incomplete.'
       }
 
+      Assert-AuthenticExecutable -ExePath $installerPath -AllowedSubjects @('OBS Project', 'Hugh Bailey', 'Wizards of OBS')
       $proc = Start-Process -FilePath $installerPath -Wait -PassThru
-      $downloadedAndLaunched = $true
-      return 0
+      if ($null -ne $proc -and $proc.ExitCode -eq 0) {
+        $downloadedAndLaunched = $true
+        return 0
+      }
+      Write-Warning "OBS Studio installer exited with code $($proc.ExitCode)."
     } catch {
       Write-Warning "Direct OBS Studio download failed: $($_.Exception.Message)"
     }
@@ -65,6 +107,11 @@ function Invoke-ObsInstall {
 }
 
 function Invoke-VbCableInstall {
+  if ($IsNativeArm64) {
+    Write-Warning 'VB-Audio Virtual Cable kernel-mode driver (x64) is not supported on Windows ARM64.'
+    return 1
+  }
+
   $tmpDir = Join-Path $env:TEMP 'fv-vbcable-setup'
   $fallbackUrl = 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip'
 
@@ -103,8 +150,13 @@ function Invoke-VbCableInstall {
       throw 'VBCABLE_Setup_x64.exe was not found in the extracted archive.'
     }
 
+    Assert-AuthenticExecutable -ExePath $setupExe.FullName -AllowedSubjects @('VB-AUDIO', 'VB-Audio', 'Vincent Burel')
     $proc = Start-Process -FilePath $setupExe.FullName -WorkingDirectory $setupExe.DirectoryName -Wait -PassThru
-    return 0
+    if ($null -ne $proc -and $proc.ExitCode -eq 0) {
+      return 0
+    }
+    Write-Warning "VB-Audio Virtual Cable installer exited with code $($proc.ExitCode)."
+    return 1
   } catch {
     Write-Warning "VB-Audio Virtual Cable download/install failed: $($_.Exception.Message)"
     return 1

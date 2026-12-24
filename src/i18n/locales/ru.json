@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX Fail-Closed: виртуальный микрофон заглушён для защиты голоса.",
     "onnxFailClosedBadge": "Fail-Closed (Тихо)",
     "softMuteActive": "Мягкое заглушение активно — индикатор входа работает.",
-    "sidecarOfflineHint": "Аудиодвижок подключается в Milestone 2B/2C."
+    "sidecarOfflineHint": "Аудиодвижок не в сети. Перезапустите его в разделе «Диагностика»."
   },
   "avatar": {
     "loadVrm": "Загрузить аватар .vrm",

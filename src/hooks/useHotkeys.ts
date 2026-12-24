@@ -16,13 +16,35 @@ const EMOTION_HOTKEY_MAP: Record<string, EmotionOverrideId> = {
   '4': 'surprised',
 };
 
+const TEXT_INPUT_TYPES = new Set([
+  '',
+  'text',
+  'password',
+  'search',
+  'url',
+  'email',
+  'tel',
+  'number',
+]);
+
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  if (tag === 'textarea' || tag === 'select') return true;
+  if (tag === 'input') {
+    const type = ((target as HTMLInputElement).type || 'text').toLowerCase();
+    return TEXT_INPUT_TYPES.has(type);
+  }
   if (target.isContentEditable) return true;
-  if (target.getAttribute('contenteditable') === 'true') return true;
+  const ce = target.getAttribute('contenteditable');
+  if (ce === '' || ce === 'true' || ce === 'plaintext-only') return true;
   if (target.getAttribute('role') === 'textbox') return true;
+  if (
+    typeof target.closest === 'function' &&
+    target.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -30,6 +52,7 @@ export function handleStudioKeydown(
   event: KeyboardEvent,
   handlers: StudioHotkeyHandlers,
 ): boolean {
+  if (event.isComposing || event.key === 'Process') return false;
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return false;
   if (isEditableTarget(event.target)) return false;
 
@@ -63,12 +86,13 @@ export function handleStudioKeydown(
   return false;
 }
 
-export function useStudioHotkeys(handlers: StudioHotkeyHandlers): void {
+export function useStudioHotkeys(handlers: StudioHotkeyHandlers, disabled = false): void {
   useEffect(() => {
+    if (disabled) return;
     const listener = (e: KeyboardEvent) => {
       handleStudioKeydown(e, handlers);
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [handlers]);
+  }, [handlers, disabled]);
 }

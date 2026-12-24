@@ -130,6 +130,40 @@ def test_onnx_fail_closed_on_corrupt_manifest_and_tensor_mismatch(tmp_path: Path
     assert eng.fail_closed is True
 
 
+def test_onnx_44100_fixed_block_size_resampling_and_strict_manifest(tmp_path: Path):
+    m = tmp_path / "fixed_44k.onnx"
+    _make_gain_model(m, [1, 1024], gain=0.5)
+    Path(f"{m}.json").write_text(
+        json.dumps({"sample_rate": 44100, "block_size": 1024, "input_layout": "[1,T]"}),
+        encoding="utf-8",
+    )
+    eng = OnnxVoiceEngine(pipeline_sample_rate=48000)
+    status, err = eng.load_model(str(m))
+    assert err is None and status["loaded"] is True
+    sig = _sine(256)
+    for _ in range(12):
+        out, run_err = eng.process_block(sig)
+        assert run_err is None
+        assert eng.fail_closed is False
+        assert np.all(np.isfinite(out))
+
+    # Manifest layout mismatch must fail closed
+    Path(f"{m}.json").write_text(
+        json.dumps({"input_layout": "[1,1,T]"}),
+        encoding="utf-8",
+    )
+    _, err_layout = eng.load_model(str(m))
+    assert err_layout is not None and err_layout["code"] == "MANIFEST_MISMATCH"
+
+    # Manifest static block_size mismatch must fail closed
+    Path(f"{m}.json").write_text(
+        json.dumps({"block_size": 512}),
+        encoding="utf-8",
+    )
+    _, err_bs = eng.load_model(str(m))
+    assert err_bs is not None and err_bs["code"] == "MANIFEST_MISMATCH"
+
+
 def test_onnx_runtime_nan_triggers_fail_closed_and_sm3_priority(tmp_path: Path):
     m_nan = tmp_path / "nan.onnx"
     _make_nan_model(m_nan)

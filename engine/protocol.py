@@ -12,6 +12,7 @@ FV01_MAGIC = b"FV01"
 FV01_HEADER_SIZE = 8
 VALID_VCAM_WIDTHS = (854, 1280, 1920)
 VALID_VCAM_HEIGHTS = (480, 720, 1080)
+VALID_VCAM_PROFILES = ((854, 480), (1280, 720), (1920, 1080))
 
 EffectType = Literal["none", "ring_mod", "sub_octave", "warm_eq"]
 
@@ -206,13 +207,17 @@ class VirtualCamConfig:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> VirtualCamConfig:
-        width = int(data.get("width", 1280))
-        height = int(data.get("height", 720))
-        if width not in VALID_VCAM_WIDTHS:
-            width = 1280
-        if height not in VALID_VCAM_HEIGHTS:
-            height = 720
-        fps = int(data.get("fps", 30))
+        try:
+            width = int(data.get("width", 1280))
+            height = int(data.get("height", 720))
+        except (TypeError, ValueError):
+            width, height = 1280, 720
+        if (width, height) not in VALID_VCAM_PROFILES:
+            width, height = 1280, 720
+        try:
+            fps = int(data.get("fps", 30))
+        except (TypeError, ValueError):
+            fps = 30
         if fps not in (30, 60):
             fps = 30
         return cls(
@@ -222,6 +227,18 @@ class VirtualCamConfig:
             fps=fps,
             mirror=bool(data.get("mirror", False)),
         )
+
+
+def _sanitize_even_dim(raw: Any, default: int, lo: int = 160, hi: int = 3840) -> int:
+    """Parse dimension safely, clamp into [lo, hi], and force even for H.264/yuv420p."""
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        val = default
+    val = int(_clamp(val, lo, hi))
+    if val % 2 != 0:
+        val = max(lo, val - 1)
+    return val
 
 
 @dataclass
@@ -252,8 +269,8 @@ class RecordConfig:
             mode=mode,
             format=fmt,  # type: ignore[arg-type]
             output_dir=str(data.get("outputDir", data.get("output_dir", ""))),
-            width=max(2, int(data.get("width", 1280))),
-            height=max(2, int(data.get("height", 720))),
+            width=_sanitize_even_dim(data.get("width", 1280), 1280, 160, 3840),
+            height=_sanitize_even_dim(data.get("height", 720), 720, 120, 2160),
             fps=fps,
             video_bitrate_kbps=int(_clamp(data.get("videoBitrateKbps", data.get("video_bitrate_kbps", 6000)), 500, 50000)),
             audio_bitrate_kbps=int(_clamp(data.get("audioBitrateKbps", data.get("audio_bitrate_kbps", 192)), 64, 320)),
@@ -288,8 +305,8 @@ class StreamConfig:
             platform=platform,  # type: ignore[arg-type]
             rtmp_url=str(data.get("rtmpUrl", data.get("rtmp_url", ""))).strip(),
             stream_key=str(data.get("streamKey", data.get("stream_key", ""))).strip(),
-            width=max(2, int(data.get("width", 1280))),
-            height=max(2, int(data.get("height", 720))),
+            width=_sanitize_even_dim(data.get("width", 1280), 1280, 160, 3840),
+            height=_sanitize_even_dim(data.get("height", 720), 720, 120, 2160),
             fps=fps,
             video_bitrate_kbps=int(_clamp(data.get("videoBitrateKbps", data.get("video_bitrate_kbps", 4500)), 500, 25000)),
             audio_bitrate_kbps=int(_clamp(data.get("audioBitrateKbps", data.get("audio_bitrate_kbps", 160)), 64, 320)),

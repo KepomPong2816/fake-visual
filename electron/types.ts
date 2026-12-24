@@ -266,8 +266,8 @@ export type MenuActionId =
   | 'help:check-updates'
   | 'help:about';
 
-export function normalizeLocale(raw?: string | null): SupportedLocale {
-  if (!raw) return 'en';
+export function normalizeLocale(raw?: unknown): SupportedLocale {
+  if (typeof raw !== 'string') return 'en';
   const lower = raw.trim().replace(/_/g, '-').toLowerCase();
   if (lower === 'id' || lower.startsWith('id-')) return 'id';
   if (lower === 'ja' || lower.startsWith('ja-')) return 'ja';

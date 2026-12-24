@@ -97,6 +97,8 @@ function generateFromBrandingArtwork() {
       "      $cropW = $src.Width",
       "      $cropH = [int][math]::Round($cropW / $dstRatio)",
       "    }",
+      "    $cropW = [math]::Min($src.Width, $cropW)",
+      "    $cropH = [math]::Min($src.Height, $cropH)",
       "    $srcX = [int][math]::Round(($src.Width - $cropW) * $xBias)",
       "    $srcY = [int][math]::Round(($src.Height - $cropH) * $yBias)",
       "    if ($srcX -lt 0) { $srcX = 0 }",
@@ -342,6 +344,31 @@ function encodePng(size, rgba) {
   ]);
 }
 
+function encodeSolid24Bmp(width, height, r, g, b) {
+  const rowStride = Math.ceil((width * 3) / 4) * 4;
+  const pixelBytes = rowStride * height;
+  const buf = Buffer.alloc(54 + pixelBytes);
+  buf.write('BM', 0, 'ascii');
+  buf.writeUInt32LE(54 + pixelBytes, 2);
+  buf.writeUInt32LE(54, 10);
+  buf.writeUInt32LE(40, 14);
+  buf.writeInt32LE(width, 18);
+  buf.writeInt32LE(height, 22);
+  buf.writeUInt16LE(1, 26);
+  buf.writeUInt16LE(24, 28);
+  buf.writeUInt32LE(pixelBytes, 34);
+  for (let y = 0; y < height; y++) {
+    const rowOff = 54 + y * rowStride;
+    for (let x = 0; x < width; x++) {
+      const p = rowOff + x * 3;
+      buf[p] = b;
+      buf[p + 1] = g;
+      buf[p + 2] = r;
+    }
+  }
+  return buf;
+}
+
 function generateFallback() {
   mkdirSync(dirname(SVG_OUT), { recursive: true });
   mkdirSync(dirname(ICO_OUT), { recursive: true });
@@ -349,7 +376,12 @@ function generateFallback() {
   const images = FALLBACK_SIZES.map((size) => ({ size, png: encodePng(size, rasterize(size)) }));
   const ico = encodeIco(images);
   writeFileSync(ICO_OUT, ico);
+  if (!existsSync(PNG_OUT)) writeFileSync(PNG_OUT, images[0].png);
+  if (!existsSync(SIDEBAR_OUT)) writeFileSync(SIDEBAR_OUT, encodeSolid24Bmp(164, 314, 11, 14, 20));
+  if (!existsSync(UNINSTALL_SIDEBAR_OUT)) writeFileSync(UNINSTALL_SIDEBAR_OUT, encodeSolid24Bmp(164, 314, 11, 14, 20));
+  if (!existsSync(HEADER_OUT)) writeFileSync(HEADER_OUT, encodeSolid24Bmp(150, 57, 11, 14, 20));
   console.log(`[generate-icons] Fallback OK -> ${SVG_OUT}`);
+  console.log(`[generate-icons] Fallback OK -> ${PNG_OUT} (256x256 RGBA)`);
   console.log(`[generate-icons] Fallback OK -> ${ICO_OUT} (${FALLBACK_SIZES.join('/')}px, ${ico.length} bytes)`);
 }
 
@@ -362,7 +394,13 @@ const hasBranding =
 
 if (hasBranding) {
   generateFromBrandingArtwork();
-} else if (existsSync(ICO_OUT) && existsSync(PNG_OUT) && existsSync(SIDEBAR_OUT) && existsSync(HEADER_OUT)) {
+} else if (
+  existsSync(ICO_OUT) &&
+  existsSync(PNG_OUT) &&
+  existsSync(SIDEBAR_OUT) &&
+  existsSync(UNINSTALL_SIDEBAR_OUT) &&
+  existsSync(HEADER_OUT)
+) {
   console.log('[generate-icons] Existing branding assets detected; skipping procedural fallback.');
 } else {
   generateFallback();

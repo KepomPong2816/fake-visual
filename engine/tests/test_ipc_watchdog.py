@@ -68,12 +68,29 @@ def test_ipc_auth_rejection_and_watchdog_exit():
         async def exercise() -> None:
             url = f"ws://127.0.0.1:{port}"
 
-            # 1. Invalid token must be rejected with close code 4001
-            async with _ws_connect(url) as ws_bad:
-                await ws_bad.send(json.dumps({"type": "auth", "token": "wrong-token"}))
-                with pytest.raises(Exception):
-                    await asyncio.wait_for(ws_bad.recv(), timeout=2.0)
-                assert ws_bad.close_code == 4001
+            # 1. Invalid token and non-dict JSON auth payloads must be rejected with close code 4001
+            for bad_payload in (
+                json.dumps({"type": "auth", "token": "wrong-token"}),
+                "[]",
+                "null",
+            ):
+                async with _ws_connect(url) as ws_bad:
+                    await ws_bad.send(bad_payload)
+                    with pytest.raises(Exception):
+                        await asyncio.wait_for(ws_bad.recv(), timeout=2.0)
+                    assert ws_bad.close_code == 4001
+
+            # 1b. Control role socket must return explicit control_ack
+            async with _ws_connect(url) as ws_ctrl:
+                await ws_ctrl.send(json.dumps({"type": "auth", "token": token, "role": "control"}))
+                auth_ok = json.loads(await asyncio.wait_for(ws_ctrl.recv(), timeout=2.0))
+                assert auth_ok["type"] == "auth_ok"
+                await ws_ctrl.send(json.dumps({"type": "set_mute", "muted": False}))
+                ack = json.loads(await asyncio.wait_for(ws_ctrl.recv(), timeout=2.0))
+                assert ack["type"] == "control_ack" and ack["ok"] is True
+                await ws_ctrl.send(json.dumps({"type": "unknown_cmd_xyz"}))
+                nack = json.loads(await asyncio.wait_for(ws_ctrl.recv(), timeout=2.0))
+                assert nack["type"] == "control_ack" and nack["ok"] is False
 
             # 2. Valid token succeeds, responds to ping and get_devices
             async with _ws_connect(url) as ws_ok:

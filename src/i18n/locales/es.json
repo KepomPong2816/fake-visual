@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX Fail-Closed: micrófono virtual silenciado para proteger tu voz real.",
     "onnxFailClosedBadge": "Fail-Closed (Mudo)",
     "softMuteActive": "Silencio suave activo — el medidor de entrada sigue vivo.",
-    "sidecarOfflineHint": "El motor de audio se conecta en Milestone 2B/2C."
+    "sidecarOfflineHint": "El motor de audio está desconectado. Reinícialo desde Diagnóstico."
   },
   "avatar": {
     "loadVrm": "Cargar avatar .vrm",

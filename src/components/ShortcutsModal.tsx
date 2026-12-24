@@ -1,20 +1,16 @@
-import { useEffect } from 'react';
+import { useCallback, useRef } from 'react';
 import { Keyboard, X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { useI18n } from '../i18n';
 import { useStudio } from '../state/studioStore';
 
 export function ShortcutsModal() {
   const { t } = useI18n();
   const { shortcutsModalOpen, setShortcutsModalOpen } = useStudio();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setShortcutsModalOpen(false), [setShortcutsModalOpen]);
 
-  useEffect(() => {
-    if (!shortcutsModalOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShortcutsModalOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [shortcutsModalOpen, setShortcutsModalOpen]);
+  useModalA11y(shortcutsModalOpen, dialogRef, close);
 
   if (!shortcutsModalOpen) return null;
 
@@ -31,12 +27,18 @@ export function ShortcutsModal() {
 
   return (
     <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t('shortcuts.title')}
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-md rounded-2xl border border-[#2C364C] bg-[#171D2B] p-5 shadow-2xl"
+      >
         <div className="mb-4 flex items-start justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-300">

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, FolderOpen, RefreshCw, Terminal, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useStudio } from '../state/studioStore';
@@ -6,18 +6,64 @@ import { getBridge } from '../services/bridge';
 
 export function DiagnosticsDrawer() {
   const { t } = useI18n();
-  const { diagnosticsOpen, setDiagnosticsOpen, sidecarLogs, sidecarStatus } = useStudio();
+  const { diagnosticsOpen, setDiagnosticsOpen, sidecarLogs, sidecarStatus, pushToast } =
+    useStudio();
   const [copied, setCopied] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const logBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!diagnosticsOpen) return;
+    const el = logBoxRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    if (nearBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [sidecarLogs, diagnosticsOpen]);
 
   if (!diagnosticsOpen) return null;
+
+  const isBusyRestarting = restarting || sidecarStatus === 'restarting';
+  const statusDisplay = sidecarStatus.charAt(0).toUpperCase() + sidecarStatus.slice(1);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(sidecarLogs.join('\n') || t('diagnostics.empty'));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore clipboard errors
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to copy logs');
+    }
+  };
+
+  const handleOpenLogs = async () => {
+    try {
+      const res = await getBridge().openLogsFolder();
+      if (res && !res.ok && res.error) pushToast('error', res.error);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportLogs = async () => {
+    try {
+      const res = await getBridge().exportErrorLog();
+      if (res && res.error) pushToast('error', res.error);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRestart = async () => {
+    if (isBusyRestarting) return;
+    setRestarting(true);
+    try {
+      await getBridge().restartSidecar();
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestarting(false);
     }
   };
 
@@ -28,13 +74,13 @@ export function DiagnosticsDrawer() {
           <Terminal className="h-3.5 w-3.5 text-indigo-400" />
           <span>{t('diagnostics.title')}</span>
           <span className="rounded-full bg-[#171D2B] px-2 py-0.5 font-mono text-[10px] text-slate-400">
-            {t('diagnostics.statusLabel')}: {sidecarStatus}
+            {t('diagnostics.statusLabel')}: {statusDisplay}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => void getBridge().openLogsFolder()}
+            onClick={() => void handleOpenLogs()}
             className="flex items-center gap-1 rounded border border-[#1E2636] bg-[#171D2B] px-2 py-0.5 text-[11px] text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <FolderOpen className="h-3 w-3" />
@@ -42,7 +88,7 @@ export function DiagnosticsDrawer() {
           </button>
           <button
             type="button"
-            onClick={() => void getBridge().exportErrorLog()}
+            onClick={() => void handleExportLogs()}
             className="flex items-center gap-1 rounded border border-[#1E2636] bg-[#171D2B] px-2 py-0.5 text-[11px] text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <Download className="h-3 w-3" />
@@ -58,10 +104,11 @@ export function DiagnosticsDrawer() {
           </button>
           <button
             type="button"
-            onClick={() => void getBridge().restartSidecar()}
-            className="flex items-center gap-1 rounded border border-[#1E2636] bg-[#171D2B] px-2 py-0.5 text-[11px] text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            disabled={isBusyRestarting}
+            onClick={() => void handleRestart()}
+            className="flex items-center gap-1 rounded border border-[#1E2636] bg-[#171D2B] px-2 py-0.5 text-[11px] text-slate-300 hover:text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
-            <RefreshCw className="h-3 w-3" />
+            <RefreshCw className={`h-3 w-3 ${isBusyRestarting ? 'animate-spin' : ''}`} />
             {t('diagnostics.restartSidecar')}
           </button>
           <button
@@ -74,7 +121,10 @@ export function DiagnosticsDrawer() {
           </button>
         </div>
       </div>
-      <div className="flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+      <div
+        ref={logBoxRef}
+        className="flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300"
+      >
         {sidecarLogs.length === 0 ? (
           <p className="text-slate-500">{t('diagnostics.empty')}</p>
         ) : (

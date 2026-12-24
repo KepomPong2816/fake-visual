@@ -22,14 +22,24 @@ export function DriverStatusBanner() {
     devicesProbing,
     sidecarStatus,
     audioOnlyMode,
+    telemetry,
+    dismissDisconnect,
   } = useStudio();
 
   const hasDisconnect = disconnectedDevice !== null;
   const hasOnnxFail = onnxError !== null;
+  const hasPersistentOnnxMute = !hasOnnxFail && telemetry.onnxFailClosed;
   const showStandby = sidecarStatus === 'running' && !devicesProbing && !drivers.vbCable;
   const showEngineOffline = sidecarStatus === 'stopped';
 
-  if (!hasOnnxFail && !hasDisconnect && !showStandby && !audioOnlyMode && !showEngineOffline) {
+  if (
+    !hasOnnxFail &&
+    !hasPersistentOnnxMute &&
+    !hasDisconnect &&
+    !showStandby &&
+    !audioOnlyMode &&
+    !showEngineOffline
+  ) {
     return null;
   }
 
@@ -68,6 +78,24 @@ export function DriverStatusBanner() {
         </div>
       )}
 
+      {hasPersistentOnnxMute && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/60 bg-rose-500/15 px-3 py-1.5 text-xs text-rose-100">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>
+              <strong>{t('voice.onnxFailClosed')}</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => applyVoicePreset('bypass')}
+            className="rounded-md bg-rose-500/30 px-2.5 py-1 text-[11px] font-medium hover:bg-rose-500/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            {t('presets.bypass')}
+          </button>
+        </div>
+      )}
+
       {hasDisconnect && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-2 text-xs text-amber-100">
           <div className="flex items-center gap-2">
@@ -98,30 +126,54 @@ export function DriverStatusBanner() {
                 </select>
               </label>
             )}
-            {(disconnectedDevice.role === 'output' || disconnectedDevice.role === 'monitor') &&
-              audioOutputs.length > 0 && (
-                <label className="flex items-center gap-1.5 text-[11px]">
-                  <span className="text-amber-200/80">{t('devices.outputMic')}:</span>
-                  <select
-                    aria-label={t('devices.outputMic')}
-                    value={settings.audio.outputDeviceName ?? ''}
-                    onChange={(e) =>
-                      updateSettings((prev) => ({
-                        ...prev,
-                        audio: { ...prev.audio, outputDeviceName: e.target.value || null },
-                      }))
-                    }
-                    className="rounded border border-amber-500/40 bg-[#0B0E14] px-2 py-0.5 text-[11px] text-slate-100"
-                  >
-                    <option value="">{t('transport.standby')}</option>
-                    {audioOutputs.map((d) => (
-                      <option key={d.id} value={d.name}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+            {disconnectedDevice.role === 'output' && audioOutputs.length > 0 && (
+              <label className="flex items-center gap-1.5 text-[11px]">
+                <span className="text-amber-200/80">{t('devices.outputMic')}:</span>
+                <select
+                  aria-label={t('devices.outputMic')}
+                  value={settings.audio.outputDeviceName ?? ''}
+                  onChange={(e) => {
+                    updateSettings((prev) => ({
+                      ...prev,
+                      audio: { ...prev.audio, outputDeviceName: e.target.value || null },
+                    }));
+                    dismissDisconnect();
+                  }}
+                  className="rounded border border-amber-500/40 bg-[#0B0E14] px-2 py-0.5 text-[11px] text-slate-100"
+                >
+                  <option value="">{t('transport.standby')}</option>
+                  {audioOutputs.map((d) => (
+                    <option key={d.id} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {disconnectedDevice.role === 'monitor' && audioOutputs.length > 0 && (
+              <label className="flex items-center gap-1.5 text-[11px]">
+                <span className="text-amber-200/80">{t('voice.monitor')}:</span>
+                <select
+                  aria-label={t('voice.monitor')}
+                  value={settings.audio.monitorOutputName ?? ''}
+                  onChange={(e) => {
+                    updateSettings((prev) => ({
+                      ...prev,
+                      audio: { ...prev.audio, monitorOutputName: e.target.value || null },
+                    }));
+                    dismissDisconnect();
+                  }}
+                  className="rounded border border-amber-500/40 bg-[#0B0E14] px-2 py-0.5 text-[11px] text-slate-100"
+                >
+                  <option value="">{t('devices.systemDefault')}</option>
+                  {audioOutputs.map((d) => (
+                    <option key={d.id} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {disconnectedDevice.role === 'webcam' && webcams.length > 0 && (
               <label className="flex items-center gap-1.5 text-[11px]">
                 <span className="text-amber-200/80">{t('devices.quickSwitch')}:</span>

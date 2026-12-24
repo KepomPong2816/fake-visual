@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { autoUpdater } from 'electron-updater';
 import { ErrorLogger } from './errorLogger';
 import { PythonSidecarManager } from './pythonManager';
@@ -16,10 +17,36 @@ import {
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let isQuitting = false;
+let quitRequested = false;
+let quitCleanupDone = false;
+let quitCleanupInFlight = false;
 let settingsStore: SettingsStore;
 let sidecarManager: PythonSidecarManager;
 let errorLogger: ErrorLogger | null = null;
+
+function safeSendToRenderer(channel: string, ...args: unknown[]): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+  mainWindow.webContents.send(channel, ...args);
+}
+
+async function runQuitCleanup(): Promise<void> {
+  if (quitCleanupDone || quitCleanupInFlight) return;
+  quitCleanupInFlight = true;
+  try {
+    await sidecarManager?.stop();
+  } catch (err) {
+    errorLogger?.log('error', 'main', 'Error stopping sidecar during quit', String(err));
+  } finally {
+    try {
+      tray?.destroy();
+    } catch {
+      // ignore tray destroy errors
+    }
+    tray = null;
+    quitCleanupDone = true;
+    quitCleanupInFlight = false;
+  }
+}
 
 const SIDECAR_ERROR_RE = /\b(error|traceback|exception|fatal|fail_closed|failed)\b/i;
 
@@ -55,11 +82,11 @@ function resolveIconPath(): string {
 }
 
 function showMainWindow(): void {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-  mainWindow.webContents.send('window:on-tray-visibility', { hiddenInTray: false });
+  safeSendToRenderer('window:on-tray-visibility', { hiddenInTray: false });
 }
 
 function updateTrayMenu(): void {
@@ -74,14 +101,14 @@ function updateTrayMenu(): void {
       type: 'checkbox',
       checked: trayLabels.muted,
       click: () => {
-        mainWindow?.webContents.send('tray:on-soft-mute-toggle');
+        safeSendToRenderer('tray:on-soft-mute-toggle');
       },
     },
     { type: 'separator' },
     {
       label: trayLabels.quit,
       click: () => {
-        isQuitting = true;
+        quitRequested = true;
         app.quit();
       },
     },
@@ -90,17 +117,93 @@ function updateTrayMenu(): void {
 }
 
 function sendMenuAction(action: MenuActionId): void {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   if (!mainWindow.isVisible() || mainWindow.isMinimized()) {
     showMainWindow();
   }
-  mainWindow.webContents.send('menu:on-action', action);
+  safeSendToRenderer('menu:on-action', action);
+}
+
+function isSafeLocalDirectory(rawPath: unknown): rawPath is string {
+  if (typeof rawPath !== 'string') return false;
+  const trimmed = rawPath.trim();
+  if (!trimmed || /[\0\r\n]/.test(trimmed)) return false;
+  // Reject UNC shares and Windows device paths to prevent NTLMv2 leaks / device probes
+  if (trimmed.startsWith('\\\\') || trimmed.startsWith('//') || /^\\\\[.?]\\/.test(trimmed)) {
+    return false;
+  }
+  return path.isAbsolute(trimmed);
+}
+
+function isTrustedAppUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    try {
+      const target = new URL(rawUrl);
+      const allowed = new URL(devUrl);
+      if (target.origin === allowed.origin) return true;
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  try {
+    if (rawUrl.startsWith('file://')) {
+      const filePath = path.resolve(fileURLToPath(rawUrl));
+      const expected = path.resolve(PROJECT_ROOT, 'dist', 'index.html');
+      return filePath.toLowerCase() === expected.toLowerCase();
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function isValidRtmpUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'rtmp:' || parsed.protocol === 'rtmps:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function ensureSafeRecordingDir(dir: string): { ok: boolean; error?: string } {
+  if (!isSafeLocalDirectory(dir)) {
+    return { ok: false, error: 'Recording path must be a local absolute directory.' };
+  }
+  try {
+    if (fs.existsSync(dir)) {
+      if (!fs.statSync(dir).isDirectory()) {
+        return { ok: false, error: 'Recording path is not a directory.' };
+      }
+    } else {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return fs.statSync(dir).isDirectory()
+      ? { ok: true }
+      : { ok: false, error: 'Recording path is not a directory.' };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 function resolveRecordingDir(): string {
   const osLocale = normalizeLocale(app.getLocale());
+  const fallback = path.join(app.getPath('videos'), 'Fake Visual');
   const custom = settingsStore?.getCachedSettings(osLocale).recording.outputDir;
-  return custom && custom.trim() ? custom : path.join(app.getPath('videos'), 'Fake Visual');
+  if (!custom || !isSafeLocalDirectory(custom)) return fallback;
+  try {
+    if (fs.existsSync(custom) && !fs.statSync(custom).isDirectory()) {
+      return fallback;
+    }
+  } catch {
+    return fallback;
+  }
+  return custom.trim();
 }
 
 function buildApplicationMenu(): void {
@@ -114,7 +217,7 @@ function buildApplicationMenu(): void {
   };
 
   const exportLogs = async () => {
-    const result = await dialog.showSaveDialog({
+    const result = await showSaveDialogModal({
       title: 'Save Error Log Report',
       defaultPath: 'fake-visual-error-report.log',
       filters: [{ name: 'Log File', extensions: ['log', 'txt'] }],
@@ -168,21 +271,18 @@ function buildApplicationMenu(): void {
           label: 'Open Recording Folder',
           click: () => {
             const dir = resolveRecordingDir();
-            try {
-              fs.mkdirSync(dir, { recursive: true });
-            } catch {
-              // ignore mkdir errors
+            if (ensureSafeRecordingDir(dir).ok) {
+              void shell.openPath(dir);
             }
-            void shell.openPath(dir);
           },
         },
         { type: 'separator' },
         {
           label: 'Minimize to System Tray',
           click: () => {
-            if (mainWindow && !isQuitting) {
+            if (mainWindow && !mainWindow.isDestroyed() && !quitRequested) {
               mainWindow.hide();
-              mainWindow.webContents.send('window:on-tray-visibility', { hiddenInTray: true });
+              safeSendToRenderer('window:on-tray-visibility', { hiddenInTray: true });
             }
           },
         },
@@ -190,7 +290,7 @@ function buildApplicationMenu(): void {
           label: 'Quit Fake Visual Studio',
           accelerator: 'CmdOrCtrl+Q',
           click: () => {
-            isQuitting = true;
+            quitRequested = true;
             app.quit();
           },
         },
@@ -339,8 +439,29 @@ function createTray(): void {
   updateTrayMenu();
 }
 
+function openDialogParent(): BrowserWindow | undefined {
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+}
+
+function showSaveDialogModal(options: Electron.SaveDialogOptions) {
+  const parent = openDialogParent();
+  return parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options);
+}
+
+function showOpenDialogModal(options: Electron.OpenDialogOptions) {
+  const parent = openDialogParent();
+  return parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options);
+}
+
+function syncWindowAndMenuPrefs(s: StudioSettings): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setAlwaysOnTop(Boolean(s.alwaysOnTop));
+  }
+  buildApplicationMenu();
+}
+
 function sendUpdaterEvent(ev: UpdaterEvent): void {
-  mainWindow?.webContents.send('updater:on-event', ev);
+  safeSendToRenderer('updater:on-event', ev);
 }
 
 function configureUpdater(): void {
@@ -393,27 +514,43 @@ function createMainWindow(): BrowserWindow {
 
   win.on('minimize', () => {
     const current = settingsStore.getCachedSettings(osLocale);
-    if (current.minimizeToTray && !isQuitting) {
+    if (current.minimizeToTray && !quitRequested) {
       win.hide();
-      win.webContents.send('window:on-tray-visibility', { hiddenInTray: true });
+      safeSendToRenderer('window:on-tray-visibility', { hiddenInTray: true });
     }
   });
 
   win.on('close', (event) => {
     const current = settingsStore.getCachedSettings(osLocale);
-    if (current.minimizeToTray && !isQuitting) {
+    if (current.minimizeToTray && !quitRequested) {
       event.preventDefault();
       win.hide();
-      win.webContents.send('window:on-tray-visibility', { hiddenInTray: true });
+      safeSendToRenderer('window:on-tray-visibility', { hiddenInTray: true });
+    }
+  });
+
+  win.on('closed', () => {
+    if (mainWindow === win) {
+      mainWindow = null;
     }
   });
 
   win.on('show', () => {
-    win.webContents.send('window:on-tray-visibility', { hiddenInTray: false });
+    safeSendToRenderer('window:on-tray-visibility', { hiddenInTray: false });
   });
 
-  // Block untrusted navigation / external window opens
+  // Block untrusted navigation / redirects / external window opens
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, navUrl) => {
+    if (!isTrustedAppUrl(navUrl)) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.on('will-redirect', (event, navUrl) => {
+    if (!isTrustedAppUrl(navUrl)) {
+      event.preventDefault();
+    }
+  });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -453,7 +590,7 @@ function registerIpcHandlers(): void {
         detailParts.length > 0 ? detailParts.join('\n') : undefined,
       );
       if (entry) {
-        mainWindow?.webContents.send('sidecar:on-log', entry);
+        safeSendToRenderer('sidecar:on-log', entry);
       }
     },
   );
@@ -463,7 +600,7 @@ function registerIpcHandlers(): void {
     return { ok: errMsg === '', path: dir, error: errMsg || undefined };
   });
   ipcMain.handle('diagnostics:export-error-log', async () => {
-    const result = await dialog.showSaveDialog({
+    const result = await showSaveDialogModal({
       title: 'Save Error Log Report',
       defaultPath: 'fake-visual-error-report.log',
       filters: [{ name: 'Log File', extensions: ['log', 'txt'] }],
@@ -487,24 +624,36 @@ function registerIpcHandlers(): void {
 
   // Settings persistence (alwaysMonitorOff enforced inside SettingsStore)
   ipcMain.handle('settings:load', () => settingsStore.loadSettings(osLocale));
-  ipcMain.handle('settings:save', (_ev, partial: Partial<StudioSettings>) =>
-    settingsStore.saveSettings(partial),
-  );
-  ipcMain.handle('settings:reset', (_ev, opts?: { deleteCustomVoicePresets?: boolean }) =>
-    settingsStore.resetSettings(opts),
-  );
+  ipcMain.handle('settings:save', (_ev, partial: Partial<StudioSettings>) => {
+    const saved = settingsStore.saveSettings(partial);
+    if (partial && typeof partial === 'object' && 'alwaysOnTop' in partial) {
+      syncWindowAndMenuPrefs(saved);
+    }
+    return saved;
+  });
+  ipcMain.handle('settings:reset', (_ev, opts?: { deleteCustomVoicePresets?: boolean }) => {
+    const next = settingsStore.resetSettings(opts);
+    syncWindowAndMenuPrefs(next);
+    return next;
+  });
   ipcMain.handle('settings:export', async () => {
-    const result = await dialog.showSaveDialog({
+    const result = await showSaveDialogModal({
       title: 'Export Fake Visual Settings',
       defaultPath: 'fake-visual-settings.json',
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { canceled: true };
-    settingsStore.exportSettingsToFile(result.filePath);
-    return { canceled: false, filePath: result.filePath };
+    try {
+      settingsStore.exportSettingsToFile(result.filePath);
+      return { canceled: false, filePath: result.filePath };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errorLogger?.log('error', 'main', 'Failed to export settings', msg);
+      return { canceled: false, error: msg };
+    }
   });
   ipcMain.handle('settings:import', async () => {
-    const result = await dialog.showOpenDialog({
+    const result = await showOpenDialogModal({
       title: 'Import Fake Visual Settings',
       filters: [{ name: 'JSON', extensions: ['json'] }],
       properties: ['openFile'],
@@ -512,6 +661,7 @@ function registerIpcHandlers(): void {
     if (result.canceled || !result.filePaths[0]) return { canceled: true };
     try {
       const settings = settingsStore.importSettingsFromFile(result.filePaths[0]);
+      syncWindowAndMenuPrefs(settings);
       return { canceled: false, settings };
     } catch (err) {
       return {
@@ -522,29 +672,48 @@ function registerIpcHandlers(): void {
   });
 
   // DPAPI Stream Key secrets (never returned to Renderer)
-  ipcMain.handle('secrets:set-stream-key', (_ev, targetId: string, rawKey: string) => {
+  ipcMain.handle('secrets:set-stream-key', (_ev, targetId: unknown, rawKey: unknown) => {
+    if (typeof targetId !== 'string' || typeof rawKey !== 'string') {
+      return { ok: false };
+    }
     sidecarManager.registerSecret(rawKey);
     errorLogger?.registerSecret(rawKey);
-    return settingsStore.setStreamKey(String(targetId), String(rawKey));
+    return settingsStore.setStreamKey(targetId, rawKey);
   });
-  ipcMain.handle('secrets:has-stream-key', (_ev, targetId: string) => ({
-    exists: settingsStore.hasStreamKey(String(targetId)),
+  ipcMain.handle('secrets:has-stream-key', (_ev, targetId: unknown) => ({
+    exists: typeof targetId === 'string' ? settingsStore.hasStreamKey(targetId) : false,
   }));
-  ipcMain.handle('secrets:clear-stream-key', (_ev, targetId: string) => {
-    settingsStore.clearStreamKey(String(targetId));
+  ipcMain.handle('secrets:clear-stream-key', (_ev, targetId: unknown) => {
+    if (typeof targetId === 'string') {
+      settingsStore.clearStreamKey(targetId);
+    }
     return { ok: true };
   });
   ipcMain.handle(
     'stream:start',
     async (_ev, payload: StreamStartRequestWithoutKey & { targetId: string }) => {
-      const key = settingsStore.getDecryptedStreamKey(payload.targetId) ?? '';
+      if (!payload || !isValidRtmpUrl(payload.rtmpUrl)) {
+        return {
+          ok: false,
+          error: 'Invalid RTMP/RTMPS URL. Must start with rtmp:// or rtmps://.',
+        };
+      }
+      const keyStatus = settingsStore.getStreamKeyStatus(String(payload.targetId ?? 'default'));
+      if (keyStatus.status === 'decrypt_failed') {
+        return {
+          ok: false,
+          error:
+            'Failed to decrypt stored stream key (Windows DPAPI error). Please re-enter your stream key.',
+        };
+      }
+      const key = keyStatus.status === 'ok' ? keyStatus.key : '';
       if (key) errorLogger?.registerSecret(key);
       return sidecarManager.dispatchControlMessage(
         {
           type: 'stream_config',
           action: 'start',
           platform: payload.platform,
-          rtmpUrl: payload.rtmpUrl,
+          rtmpUrl: payload.rtmpUrl.trim(),
           streamKey: key,
           width: payload.width ?? 1280,
           height: payload.height ?? 720,
@@ -560,12 +729,16 @@ function registerIpcHandlers(): void {
 
   // VRM & Backdrop assets
   ipcMain.handle('avatar:pick-and-save-vrm', async () => {
-    const res = await dialog.showOpenDialog({
+    const res = await showOpenDialogModal({
       filters: [{ name: 'VRM Avatar', extensions: ['vrm'] }],
       properties: ['openFile'],
     });
     if (res.canceled || !res.filePaths[0]) return null;
     const p = res.filePaths[0];
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.size <= 12 || st.size > 100 * 1024 * 1024) {
+      throw new Error('VRM file must be between 13 bytes and 100 MB.');
+    }
     const buf = fs.readFileSync(p);
     return settingsStore.saveVrm(
       new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
@@ -578,12 +751,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('avatar:load-last-vrm', () => settingsStore.loadLastVrm());
 
   ipcMain.handle('backdrop:pick-and-save-image', async () => {
-    const res = await dialog.showOpenDialog({
+    const res = await showOpenDialogModal({
       filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
       properties: ['openFile'],
     });
     if (res.canceled || !res.filePaths[0]) return null;
     const p = res.filePaths[0];
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.size <= 0 || st.size > 20 * 1024 * 1024) {
+      throw new Error('Image must be 20 MB or smaller.');
+    }
     const buf = fs.readFileSync(p);
     return settingsStore.saveBackdropImage(
       new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
@@ -597,22 +774,35 @@ function registerIpcHandlers(): void {
 
   // ONNX & Recording Dir pickers
   ipcMain.handle('onnx:pick-model', async () => {
-    const res = await dialog.showOpenDialog({
+    const res = await showOpenDialogModal({
       filters: [{ name: 'ONNX Model', extensions: ['onnx'] }],
       properties: ['openFile'],
     });
     if (res.canceled || !res.filePaths[0]) return null;
     const modelPath = res.filePaths[0];
     const manifestPath = `${modelPath}.json`;
-    const hasManifest = fs.existsSync(manifestPath);
+    let validManifestPath: string | null = null;
+    let manifestJson: string | null = null;
+    try {
+      if (fs.existsSync(manifestPath)) {
+        const st = fs.statSync(manifestPath);
+        if (st.isFile() && st.size <= 256 * 1024) {
+          manifestJson = fs.readFileSync(manifestPath, 'utf8');
+          validManifestPath = manifestPath;
+        }
+      }
+    } catch {
+      validManifestPath = null;
+      manifestJson = null;
+    }
     return {
       path: modelPath,
-      manifestPath: hasManifest ? manifestPath : null,
-      manifestJson: hasManifest ? fs.readFileSync(manifestPath, 'utf8') : null,
+      manifestPath: validManifestPath,
+      manifestJson,
     };
   });
   ipcMain.handle('recording:pick-output-dir', async () => {
-    const res = await dialog.showOpenDialog({
+    const res = await showOpenDialogModal({
       defaultPath: path.join(app.getPath('videos'), 'Fake Visual'),
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -621,13 +811,12 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('recording:open-output-dir', async () => {
     const dir = resolveRecordingDir();
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-    } catch {
-      // ignore mkdir failures
+    const check = ensureSafeRecordingDir(dir);
+    if (!check.ok) {
+      return { ok: false, path: dir, error: check.error };
     }
     const errMsg = await shell.openPath(dir);
-    return { ok: errMsg === '', path: dir };
+    return { ok: errMsg === '', path: dir, error: errMsg || undefined };
   });
 
   // Window, Locale, Tray & Driver URL allowlist
@@ -673,9 +862,10 @@ function registerIpcHandlers(): void {
       sendUpdaterEvent({ state: 'error', message: 'Download failed.' });
     }
   });
-  ipcMain.handle('updater:install', () => {
+  ipcMain.handle('updater:install', async () => {
     if (app.isPackaged) {
-      isQuitting = true;
+      quitRequested = true;
+      await runQuitCleanup();
       autoUpdater.quitAndInstall();
     }
   });
@@ -693,8 +883,10 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-      callback(permission === 'media' || permission === 'mediaKeySystem');
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+      const reqUrl = details?.requestingUrl || wc?.getURL() || '';
+      const allowedOrigin = isTrustedAppUrl(reqUrl);
+      callback(allowedOrigin && (permission === 'media' || permission === 'mediaKeySystem'));
     });
 
     errorLogger = new ErrorLogger(app.getPath('userData'));
@@ -727,11 +919,14 @@ if (!gotLock) {
       projectRoot: PROJECT_ROOT,
       resourcesPath: process.resourcesPath,
       callbacks: {
+        onToken: (tok) => {
+          errorLogger?.registerSecret(tok);
+        },
         onLog: (line) => {
           const stripped = line.replace(/^\[\d{4}-\d{2}-\d{2}T[^\]]+\]\s*/, '');
           const isErr = SIDECAR_ERROR_RE.test(stripped);
           errorLogger?.log(isErr ? 'error' : 'info', 'sidecar', stripped);
-          mainWindow?.webContents.send('sidecar:on-log', line);
+          safeSendToRenderer('sidecar:on-log', line);
         },
         onStatus: (ev) => {
           if (ev.status === 'failed' || ev.status === 'restarting') {
@@ -741,7 +936,7 @@ if (!gotLock) {
               `Sidecar status: ${ev.status} (attempt ${ev.attempt}/${ev.maxAttempts}) ${ev.message ?? ''}`.trim(),
             );
           }
-          mainWindow?.webContents.send('sidecar:on-status', ev);
+          safeSendToRenderer('sidecar:on-status', ev);
         },
       },
     });
@@ -756,14 +951,14 @@ if (!gotLock) {
     });
   });
 
-  app.on('before-quit', async (event) => {
-    if (isQuitting) return;
+  app.on('before-quit', (event) => {
+    if (quitCleanupDone) return;
     event.preventDefault();
-    isQuitting = true;
-    await sidecarManager?.stop();
-    tray?.destroy();
-    tray = null;
-    app.quit();
+    quitRequested = true;
+    if (quitCleanupInFlight) return;
+    void runQuitCleanup().finally(() => {
+      app.quit();
+    });
   });
 
   app.on('window-all-closed', () => {

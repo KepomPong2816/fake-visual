@@ -29,8 +29,8 @@ function readTailUtf8(filePath: string, maxBytes: number): string {
     const fd = fs.openSync(filePath, 'r');
     try {
       const buf = Buffer.alloc(length);
-      fs.readSync(fd, buf, 0, length, start);
-      const text = buf.toString('utf8');
+      const bytesRead = fs.readSync(fd, buf, 0, length, start);
+      const text = buf.subarray(0, bytesRead).toString('utf8');
       if (start > 0) {
         const firstNewline = text.indexOf('\n');
         return firstNewline >= 0 ? text.slice(firstNewline + 1) : text;
@@ -58,9 +58,10 @@ export class ErrorLogger {
     this.maxFileBytes = opts?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   }
 
-  registerSecret(secret: string): void {
+  registerSecret(secret: unknown): void {
+    if (typeof secret !== 'string') return;
     const trimmed = secret.trim();
-    if (trimmed.length >= 2) {
+    if (trimmed.length >= 6) {
       this.secrets.add(trimmed);
     }
   }
@@ -70,10 +71,15 @@ export class ErrorLogger {
     for (const secret of this.secrets) {
       out = out.split(secret).join('***REDACTED***');
     }
+    out = out.replace(/(rtmps?:\/\/)([^:\s/@]+:[^@\s/]+@)/gi, '$1***REDACTED***@');
     out = out.replace(/(rtmps?:\/\/[^\s/]+\/[^\s/]+\/)([^\s"']+)/gi, '$1***REDACTED***');
     out = out.replace(
-      /(["'](?:streamKey|token)["']\s*:\s*["'])([^"']+)(["'])/gi,
+      /(["'](?:streamKey|stream_key|token)["']\s*:\s*["'])([^"']+)(["'])/gi,
       '$1***REDACTED***$3',
+    );
+    out = out.replace(
+      /([?&](?:key|token|auth|stream_key|sig|secret)=)([^&\s"']+)/gi,
+      '$1***REDACTED***',
     );
     return out;
   }

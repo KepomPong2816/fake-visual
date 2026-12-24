@@ -119,7 +119,7 @@
     "onnxFailClosed": "ONNX Fail-Closed: Virtuelles Mikrofon zum Schutz der Originalstimme stumm.",
     "onnxFailClosedBadge": "Fail-Closed (Stumm)",
     "softMuteActive": "Sanfte Stummschaltung aktiv — Eingangspegel bleibt live.",
-    "sidecarOfflineHint": "Audio-Engine verbindet in Milestone 2B/2C."
+    "sidecarOfflineHint": "Audio-Engine ist offline. Starte die Engine in der Diagnose neu."
   },
   "avatar": {
     "loadVrm": ".vrm-Avatar laden",

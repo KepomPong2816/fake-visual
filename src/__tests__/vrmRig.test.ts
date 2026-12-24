@@ -147,6 +147,58 @@ describe('VrmRigController', () => {
     expect(mock.expressions.get('blinkLeft') ?? 0).toBeGreaterThan(0.9);
   });
 
+  it('prevents 2x additive blink, uses max() for blink-only fallback, negates lookAt.pitch, and flips VRM 0.x pitch/roll (BUG-33/34/35)', () => {
+    // 1. Model with per-eye blinkLeft must zero combined 'blink'
+    const mockPerEye = createMockVrm();
+    (mockPerEye.vrm.expressionManager as unknown as { getExpression: (n: string) => unknown }).getExpression = (
+      name: string,
+    ) => (name === 'blinkLeft' || name === 'blinkRight' ? {} : null);
+    const rig1 = new VrmRigController(() => 0.5);
+    rig1.attach(mockPerEye.vrm);
+    for (let i = 0; i < 20; i++) {
+      rig1.update({
+        dt: 1 / 60,
+        faceDetected: true,
+        rawPose: { pitch: 0.2, yaw: 0, roll: 0.1 },
+        blendshapes: { eyeBlinkLeft: 1.0, eyeBlinkRight: 0.0, eyeLookUpLeft: 0.8, eyeLookUpRight: 0.8 },
+        inputDb: -70,
+        lipSyncMode: 'hybrid',
+        mirrorTracking: false,
+        lookAtCamera: false,
+        calibration: NO_CAL,
+        emotionOverride: null,
+      });
+    }
+    expect(mockPerEye.expressions.get('blink')).toBe(0);
+    // BUG-34: looking up must produce NEGATIVE vrm.lookAt.pitch
+    expect(mockPerEye.lookAt.pitch).toBeLessThan(-5);
+
+    // 2. Model with blink-only must use Math.max(L, R) on wink
+    const mockSingle = createMockVrm();
+    (mockSingle.vrm as unknown as { meta: { metaVersion: string } }).meta = { metaVersion: '0' };
+    const rig2 = new VrmRigController(() => 0.5);
+    rig2.attach(mockSingle.vrm);
+    for (let i = 0; i < 20; i++) {
+      rig2.update({
+        dt: 1 / 60,
+        faceDetected: true,
+        rawPose: { pitch: 0.2, yaw: 0.2, roll: 0.1 },
+        blendshapes: { eyeBlinkLeft: 1.0, eyeBlinkRight: 0.0 },
+        inputDb: -70,
+        lipSyncMode: 'hybrid',
+        mirrorTracking: false,
+        lookAtCamera: false,
+        calibration: NO_CAL,
+        emotionOverride: null,
+      });
+    }
+    expect(mockSingle.expressions.get('blink') ?? 0).toBeGreaterThan(0.9);
+    // BUG-35: VRM 0.x must invert head pitch & roll relative to VRM 1.0
+    expect(mockSingle.head.rotation.x).toBeLessThan(0);
+    expect(mockSingle.head.rotation.z).toBeLessThan(0);
+    expect(mockSingle.head.rotation.y).toBeGreaterThan(0);
+  });
+
   it('enters idle breathing and blinks after > 0.5s face loss', () => {
     const mock = createMockVrm();
     const rig = new VrmRigController(() => 0); // next blink at 3.2s

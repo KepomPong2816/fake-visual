@@ -28,11 +28,19 @@ export function DeviceBar() {
 
   const bridge = getBridge();
 
+  const isInvalidRtmpUrl =
+    Boolean(settings.streaming.rtmpUrl.trim()) &&
+    !/^rtmps?:\/\/[^/\s]+/i.test(settings.streaming.rtmpUrl.trim());
+
   const handleSaveKey = async () => {
     if (!streamKeyInput.trim()) return;
-    await streamKeySet(streamKeyInput.trim());
-    setStreamKeyInput('');
-    pushToast('success', t('broadcast.streamKeySaved'));
+    try {
+      await streamKeySet(streamKeyInput.trim());
+      setStreamKeyInput('');
+      pushToast('success', t('broadcast.streamKeySaved'));
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    }
   };
 
   const formatOptions: RecordingFormat[] =
@@ -210,12 +218,16 @@ export function DeviceBar() {
             type="button"
             disabled={telemetry.recording}
             onClick={async () => {
-              const dir = await bridge.pickRecordingDir();
-              if (dir) {
-                updateSettings((prev) => ({
-                  ...prev,
-                  recording: { ...prev.recording, outputDir: dir },
-                }));
+              try {
+                const dir = await bridge.pickRecordingDir();
+                if (dir) {
+                  updateSettings((prev) => ({
+                    ...prev,
+                    recording: { ...prev.recording, outputDir: dir },
+                  }));
+                }
+              } catch (err) {
+                pushToast('error', err instanceof Error ? err.message : String(err));
               }
             }}
             className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[#1E2636] bg-[#121722] px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-indigo-500 disabled:opacity-50"
@@ -227,7 +239,13 @@ export function DeviceBar() {
           </button>
           <button
             type="button"
-            onClick={() => void bridge.openRecordingFolder()}
+            onClick={() => {
+              void bridge.openRecordingFolder().then((res) => {
+                if (res && !res.ok && res.error) pushToast('error', res.error);
+              }).catch((err) => {
+                pushToast('error', err instanceof Error ? err.message : String(err));
+              });
+            }}
             title={t('settings.openRecordingFolder')}
             aria-label={t('settings.openRecordingFolder')}
             className="rounded-lg border border-[#2C364C] bg-[#121722] px-2.5 text-[10px] text-slate-300 hover:border-indigo-500 hover:text-white"
@@ -267,6 +285,7 @@ export function DeviceBar() {
         <input
           type="text"
           aria-label={t('broadcast.rtmpUrl')}
+          aria-invalid={isInvalidRtmpUrl}
           disabled={telemetry.streaming}
           value={settings.streaming.rtmpUrl}
           onChange={(e) =>
@@ -276,8 +295,13 @@ export function DeviceBar() {
             }))
           }
           placeholder="rtmps://..."
-          className="w-full rounded-lg border border-[#1E2636] bg-[#0B0E14] px-2.5 py-1.5 font-mono text-[11px] text-slate-100 disabled:opacity-50"
+          className={`w-full rounded-lg border bg-[#0B0E14] px-2.5 py-1.5 font-mono text-[11px] text-slate-100 disabled:opacity-50 ${
+            isInvalidRtmpUrl ? 'border-rose-500/70' : 'border-[#1E2636]'
+          }`}
         />
+        {isInvalidRtmpUrl && (
+          <p className="text-[10px] text-rose-300">URL must start with rtmp:// or rtmps://</p>
+        )}
 
         <div className="flex gap-1.5">
           <input
@@ -300,9 +324,14 @@ export function DeviceBar() {
           {hasStreamKey && (
             <button
               type="button"
-              onClick={() => void streamKeyClear()}
+              disabled={telemetry.streaming}
+              onClick={() => {
+                void streamKeyClear().catch((err) => {
+                  pushToast('error', err instanceof Error ? err.message : String(err));
+                });
+              }}
               aria-label={t('broadcast.streamKeyClear')}
-              className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2 text-rose-300 hover:bg-rose-500/30"
+              className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2 text-rose-300 hover:bg-rose-500/30 disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>

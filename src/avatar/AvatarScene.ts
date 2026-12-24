@@ -32,6 +32,65 @@ const BACKDROP_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
+const LINEAR_TO_SRGB_GLSL = /* glsl */ `
+  vec3 linearToSrgb(vec3 linearCol) {
+    vec3 c = clamp(linearCol, 0.0, 1.0);
+    vec3 lo = c * 12.92;
+    vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return mix(lo, hi, step(vec3(0.0031308), c));
+  }
+`;
+
+const ACES_FILMIC_GLSL = /* glsl */ `
+  vec3 acesFilmic(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  }
+`;
+
+const READBACK_POST_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uTexture;
+  uniform float uExposure;
+  varying vec2 vUv;
+
+  ${ACES_FILMIC_GLSL}
+  ${LINEAR_TO_SRGB_GLSL}
+
+  void main() {
+    vec4 tex = texture2D(uTexture, vUv);
+    if (tex.a <= 0.0001) discard;
+    vec3 linearCol = tex.rgb / tex.a;
+    vec3 mapped = acesFilmic(linearCol * uExposure);
+    vec3 srgbCol = linearToSrgb(mapped);
+    gl_FragColor = vec4(srgbCol, tex.a);
+  }
+`;
+
+/**
+ * Parses a #RRGGBB (or #RGB) hex string directly into normalized [0, 1] sRGB floats
+ * without applying sRGB->linear gamma conversion.
+ */
+export function parseHexToSrgbRgb(hex: string): [number, number, number] {
+  const clean = (hex || '').trim().replace(/^#/, '');
+  let r = 0x0b;
+  let g = 0x0e;
+  let b = 0x14;
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    r = parseInt(clean.slice(0, 2), 16);
+    g = parseInt(clean.slice(2, 4), 16);
+    b = parseInt(clean.slice(4, 6), 16);
+  } else if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    r = parseInt(clean[0] + clean[0], 16);
+    g = parseInt(clean[1] + clean[1], 16);
+    b = parseInt(clean[2] + clean[2], 16);
+  }
+  return [r / 255, g / 255, b / 255];
+}
+
 const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uTexture;
   uniform vec2 uResolution;
@@ -40,6 +99,8 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
   uniform float uBlurPx;
   uniform vec3 uFallbackColor;
   varying vec2 vUv;
+
+  ${LINEAR_TO_SRGB_GLSL}
 
   vec2 computeUv(vec2 uv) {
     float canvasAspect = uResolution.x / max(uResolution.y, 1.0);
@@ -65,25 +126,25 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     vec2 uv = computeUv(vUv);
+    vec3 col;
     if (uFitMode >= 0.5 && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)) {
-      gl_FragColor = vec4(uFallbackColor, 1.0);
-      return;
+      col = uFallbackColor;
+    } else if (uBlurPx <= 0.1) {
+      col = texture2D(uTexture, clamp(uv, 0.0, 1.0)).rgb;
+    } else {
+      vec2 texel = (uBlurPx / max(uResolution, vec2(1.0))) * 0.45;
+      vec4 acc = texture2D(uTexture, clamp(uv, 0.0, 1.0)) * 0.22;
+      acc += texture2D(uTexture, clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)) * 0.13;
+      acc += texture2D(uTexture, clamp(uv - vec2(texel.x, 0.0), 0.0, 1.0)) * 0.13;
+      acc += texture2D(uTexture, clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)) * 0.13;
+      acc += texture2D(uTexture, clamp(uv - vec2(0.0, texel.y), 0.0, 1.0)) * 0.13;
+      acc += texture2D(uTexture, clamp(uv + texel, 0.0, 1.0)) * 0.065;
+      acc += texture2D(uTexture, clamp(uv - texel, 0.0, 1.0)) * 0.065;
+      acc += texture2D(uTexture, clamp(uv + vec2(texel.x, -texel.y), 0.0, 1.0)) * 0.065;
+      acc += texture2D(uTexture, clamp(uv + vec2(-texel.x, texel.y), 0.0, 1.0)) * 0.065;
+      col = acc.rgb;
     }
-    if (uBlurPx <= 0.1) {
-      gl_FragColor = texture2D(uTexture, clamp(uv, 0.0, 1.0));
-      return;
-    }
-    vec2 texel = (uBlurPx / max(uResolution, vec2(1.0))) * 0.45;
-    vec4 acc = texture2D(uTexture, clamp(uv, 0.0, 1.0)) * 0.22;
-    acc += texture2D(uTexture, clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)) * 0.13;
-    acc += texture2D(uTexture, clamp(uv - vec2(texel.x, 0.0), 0.0, 1.0)) * 0.13;
-    acc += texture2D(uTexture, clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)) * 0.13;
-    acc += texture2D(uTexture, clamp(uv - vec2(0.0, texel.y), 0.0, 1.0)) * 0.13;
-    acc += texture2D(uTexture, clamp(uv + texel, 0.0, 1.0)) * 0.065;
-    acc += texture2D(uTexture, clamp(uv - texel, 0.0, 1.0)) * 0.065;
-    acc += texture2D(uTexture, clamp(uv + vec2(texel.x, -texel.y), 0.0, 1.0)) * 0.065;
-    acc += texture2D(uTexture, clamp(uv + vec2(-texel.x, texel.y), 0.0, 1.0)) * 0.065;
-    gl_FragColor = acc;
+    gl_FragColor = vec4(linearToSrgb(col), 1.0);
   }
 `;
 
@@ -127,7 +188,11 @@ export class AvatarScene {
   private currentVrm: VRM | null = null;
   private rig = new VrmRigController();
   private performanceMode: PerformanceMode = 'smooth_60';
-  private readbackTarget: THREE.WebGLRenderTarget | null = null;
+  private readbackLinearTarget: THREE.WebGLRenderTarget | null = null;
+  private readbackOutputTarget: THREE.WebGLRenderTarget | null = null;
+  private readbackPostScene: THREE.Scene;
+  private readbackPostCamera: THREE.OrthographicCamera;
+  private readbackPostMaterial: THREE.ShaderMaterial;
   private readbackBuffer: Uint8Array | null = null;
   private readbackFlipBuffer: Uint8Array | null = null;
   private readbackWidth = 0;
@@ -140,6 +205,8 @@ export class AvatarScene {
   private lastHeadY = 1.5;
   private callbacks: AvatarSceneCallbacks;
   private contextLost = false;
+  private disposed = false;
+  private bgLoadSeq = 0;
   private _handleContextLost: (e: Event) => void;
   private _handleContextRestored: () => void;
 
@@ -209,6 +276,24 @@ export class AvatarScene {
     this.bgQuadGeometry = new THREE.PlaneGeometry(2, 2);
     const quad = new THREE.Mesh(this.bgQuadGeometry, this.bgMaterial);
     this.bgScene.add(quad);
+
+    // Full-screen ACESFilmic + linear-to-sRGB composite pass for readback FBOs (BUG-28)
+    this.readbackPostScene = new THREE.Scene();
+    this.readbackPostCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.readbackPostMaterial = new THREE.ShaderMaterial({
+      vertexShader: BACKDROP_VERTEX_SHADER,
+      fragmentShader: READBACK_POST_FRAGMENT_SHADER,
+      transparent: true,
+      blending: THREE.NormalBlending,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uTexture: { value: null },
+        uExposure: { value: this.renderer.toneMappingExposure },
+      },
+    });
+    const postQuad = new THREE.Mesh(this.bgQuadGeometry, this.readbackPostMaterial);
+    this.readbackPostScene.add(postQuad);
 
     // WebGL context loss/restore recovery (ADR-36)
     this._handleContextLost = (e: Event) => {
@@ -335,6 +420,7 @@ export class AvatarScene {
   }
 
   async setBackdropImageFromBytes(bytes: Uint8Array, mimeType: string): Promise<void> {
+    const seq = ++this.bgLoadSeq;
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const blob = new Blob([copy], { type: mimeType });
@@ -342,6 +428,10 @@ export class AvatarScene {
     try {
       const loader = new THREE.TextureLoader();
       const texture = await loader.loadAsync(url);
+      if (this.disposed || seq !== this.bgLoadSeq) {
+        texture.dispose();
+        return;
+      }
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.minFilter = THREE.LinearFilter;
       texture.magFilter = THREE.LinearFilter;
@@ -360,6 +450,7 @@ export class AvatarScene {
   }
 
   clearBackdropImage(): void {
+    this.bgLoadSeq += 1;
     if (this.bgTexture) {
       this.bgTexture.dispose();
       this.bgTexture = null;
@@ -442,14 +533,29 @@ export class AvatarScene {
     this.lastReadbackAt = nowMs;
 
     const { width, height } = profile;
-    if (this.readbackWidth !== width || this.readbackHeight !== height || !this.readbackTarget) {
-      this.readbackTarget?.dispose();
-      this.readbackTarget = new THREE.WebGLRenderTarget(width, height, {
+    if (
+      this.readbackWidth !== width ||
+      this.readbackHeight !== height ||
+      !this.readbackLinearTarget ||
+      !this.readbackOutputTarget
+    ) {
+      this.readbackLinearTarget?.dispose();
+      this.readbackOutputTarget?.dispose();
+      const useHalfFloat = Boolean(this.renderer.capabilities?.isWebGL2);
+      this.readbackLinearTarget = new THREE.WebGLRenderTarget(width, height, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: useHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      this.readbackOutputTarget = new THREE.WebGLRenderTarget(width, height, {
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,
         type: THREE.UnsignedByteType,
-        depthBuffer: true,
+        depthBuffer: false,
         stencilBuffer: false,
       });
       const byteLen = width * height * 4;
@@ -463,10 +569,35 @@ export class AvatarScene {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
-    this.renderer.setRenderTarget(this.readbackTarget);
-    this._renderPass(width, height);
+    // Pass 1: Render 3D avatar into linear target with transparent background
+    this.renderer.setRenderTarget(this.readbackLinearTarget);
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.clear(true, true, true);
+    this.renderer.render(this.scene, this.camera);
+
+    // Pass 2: Composite sRGB backdrop + tone-mapped sRGB avatar into output target
+    const useImage = this.backdropSettings.mode === 'custom_image' && this.bgTexture !== null;
+    this.renderer.setRenderTarget(this.readbackOutputTarget);
+    if (useImage) {
+      this.bgMaterial.uniforms.uResolution.value.set(width, height);
+      this.bgMaterial.uniforms.uFallbackColor.value.set(STUDIO_DARK_HEX);
+      this.renderer.setClearColor(0x000000, 1);
+      this.renderer.clear(true, false, false);
+      this.renderer.render(this.bgScene, this.bgCamera);
+    } else {
+      const [sr, sg, sb] = parseHexToSrgbRgb(this._getBackdropHex());
+      this.renderer.setClearColor(
+        new THREE.Color().setRGB(sr, sg, sb, THREE.LinearSRGBColorSpace),
+        1,
+      );
+      this.renderer.clear(true, false, false);
+    }
+    this.readbackPostMaterial.uniforms.uTexture.value = this.readbackLinearTarget.texture;
+    this.readbackPostMaterial.uniforms.uExposure.value = this.renderer.toneMappingExposure;
+    this.renderer.render(this.readbackPostScene, this.readbackPostCamera);
+
     this.renderer.readRenderTargetPixels(
-      this.readbackTarget,
+      this.readbackOutputTarget,
       0,
       0,
       width,
@@ -474,6 +605,7 @@ export class AvatarScene {
       this.readbackBuffer!,
     );
     this.renderer.setRenderTarget(null);
+    this.renderer.setClearAlpha(1);
 
     this.camera.aspect = prevAspect;
     this.camera.updateProjectionMatrix();
@@ -496,10 +628,15 @@ export class AvatarScene {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.bgLoadSeq += 1;
     this.canvas.removeEventListener('webglcontextlost', this._handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this._handleContextRestored);
-    this.readbackTarget?.dispose();
-    this.readbackTarget = null;
+    this.readbackLinearTarget?.dispose();
+    this.readbackLinearTarget = null;
+    this.readbackOutputTarget?.dispose();
+    this.readbackOutputTarget = null;
+    this.readbackPostMaterial.dispose();
     this.clearBackdropImage();
     this.bgQuadGeometry.dispose();
     this.bgMaterial.dispose();
